@@ -57,7 +57,14 @@ export function orderRoutes(gateway?:Gateway){
    const account=await tx.$queryRaw<{suspendedAt:Date|null}[]> `SELECT "suspendedAt" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
    if(!account[0]||account[0].suspendedAt)throw new HttpError(401,'Please sign in.');
    const existing=await tx.order.findUnique({where:{userId_requestKey:{userId,requestKey}},include:orderInclude});if(existing){if(existing.paymentMethod!==paymentMethod||existing.totalPaise!==expectedTotalPaise)throw new HttpError(409,'Order request already used with different details.');return existing;}
-   const outstanding=await tx.order.count({where:{userId,status:'PENDING_PAYMENT'}});if(outstanding>=1)throw new HttpError(409,'Resolve your existing pending order before creating another.');
+   // A confirmed COD order awaits cash collection, not online checkout completion.
+   // Keep the unresolved online-order guard and bound outstanding test COD reservations.
+   const outstandingOnline=await tx.order.count({where:{userId,status:'PENDING_PAYMENT',paymentMethod:'ONLINE'}});
+   if(outstandingOnline>=1)throw new HttpError(409,'Resolve your existing pending online payment order before creating another.');
+   if(paymentMethod==='COD'){
+    const outstandingCod=await tx.order.count({where:{userId,status:'PENDING_PAYMENT',paymentMethod:'COD'}});
+    if(outstandingCod>=5)throw new HttpError(409,'You have five outstanding test COD orders. Complete or cancel an eligible order before placing another.');
+   }
    const address=await tx.address.findFirst({where:{id:addressId,userId}});if(!address)throw new HttpError(404,'Address not found.');
    const rows=await tx.cartItem.findMany({where:{userId},include:{variant:{include:{product:true}}},orderBy:{variantId:'asc'},take:101});
    if(!rows.length||rows.length>100)throw new HttpError(400,'Bag must contain 1–100 distinct items.');

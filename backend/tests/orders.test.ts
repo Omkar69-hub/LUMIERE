@@ -40,6 +40,8 @@ test('checkout reservation, idempotency, cancellation and captured payment',asyn
  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:v.id}})).stock,3);
  await a.put('/api/cart/items').set('Origin',origin).send({variantId:v.id,quantity:2}).expect(200);
  const next=(await post('/api/orders',{...body,requestKey:randomUUID()}).expect(201)).body;
+ const blockedOnline=await post('/api/orders',{...body,requestKey:randomUUID()}).expect(409);
+ assert.match(blockedOnline.body.error,/pending online payment/);
  await post('/api/orders/'+next.id+'/payment',{}).expect(200);
  await post('/api/orders/'+next.id+'/payment',{}).expect(200);assert.equal(created,1);
  await post('/api/orders/'+next.id+'/cancel',{}).expect(409);
@@ -89,6 +91,26 @@ test('checkout reservation, idempotency, cancellation and captured payment',asyn
   const delivery=(await codPost('/api/orders',{...codBody,requestKey:randomUUID()}).expect(201)).body;
   await db.user.create({data:{email:adminEmail,name:'COD admin',mobile:'9999999999',role:'ADMIN',passwordHash:await hashPassword(password),termsAcceptedAt:new Date()}});
   await admin.post('/api/auth/login').set('Origin',origin).send({email:adminEmail,password}).expect(200);
+  // Separate size variant permits real concurrent COD orders without altering the original stock fixture.
+  const secondVariant=await db.productVariant.create({data:{productId:p.id,sku:tag+'-L',size:'L',color:'Sand',stock:5}});
+  const extraOrders:string[]=[];
+  for(let n=0;n<4;n++){
+   await customer.put('/api/cart/items').set('Origin',origin).send({variantId:secondVariant.id,quantity:1}).expect(200);
+   const extraBody={...codBody,requestKey:randomUUID()};
+   const extra=(await codPost('/api/orders',extraBody).expect(201)).body;
+   assert.equal(extra.status,'PENDING_PAYMENT');assert.equal(extra.items[0].size,'L');
+   assert.equal((await codPost('/api/orders',extraBody).expect(201)).body.id,extra.id);
+   extraOrders.push(extra.id);
+  }
+  assert.equal(new Set([delivery.id,...extraOrders]).size,5);
+  await customer.put('/api/cart/items').set('Origin',origin).send({variantId:secondVariant.id,quantity:1}).expect(200);
+  const capped=await codPost('/api/orders',{...codBody,requestKey:randomUUID()}).expect(409);
+  assert.match(capped.body.error,/five outstanding test COD orders/);
+  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:secondVariant.id}})).stock,1);
+  const twoLabels=await admin.post('/api/admin/shipments/documents').set('Origin',origin).send({ids:[delivery.id,extraOrders[0]],kind:'shipping-label'}).buffer(true).parse((res,cb)=>{const chunks:Buffer[]=[];res.on('data',c=>chunks.push(Buffer.from(c)));res.on('end',()=>cb(null,Buffer.concat(chunks)));}).expect(200).expect('Content-Type',/application\/zip/);
+  assert.equal(twoLabels.body.readUInt16LE(twoLabels.body.length-12),2);
+  for(const id of extraOrders)await codPost('/api/orders/'+id+'/cancel',{}).expect(204);
+  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:secondVariant.id}})).stock,5);
   for(const kind of ['shipping-label','packing-slip']){const doc=await admin.get('/api/admin/orders/'+delivery.id+'/documents/'+kind).expect(200).expect('Content-Type',/application\/pdf/);assert.equal(doc.body.subarray(0,5).toString(),'%PDF-');}
   await customer.get('/api/admin/orders/'+delivery.id+'/documents/packing-slip').expect(403);
   await customer.get('/api/admin/shipments').expect(403);
