@@ -7,6 +7,7 @@ import { requireUser,requireAdmin } from '../auth/session.js';
 import {queueOrderNotice} from '../orders/notifications.js';
 import {sendOrderDocument,renderOrderDocument} from '../orders/documents.js';
 import {storedZip} from './shipment-zip.js';
+import {lockStock,moveStock} from '../inventory/ledger.js';
 import { confirmPayment } from '../orders/routes.js';
 import type { Gateway } from '../payments/gateway.js';
 const uuid=z.string().uuid();
@@ -111,7 +112,7 @@ export function adminRoutes(gateway?:Gateway){
  }));
  router.post('/orders/:id/cancel',wrap(async(req,res)=>{
   const id=uuid.parse(req.params.id);
-  await db.$transaction(async tx=>{const changed=await tx.order.updateMany({where:{id,status:'PENDING_PAYMENT',gatewayState:'NEW',fulfillment:'UNFULFILLED'},data:{status:'CANCELLED'}});if(!changed.count)throw new HttpError(409,'Only orders without started gateway payment can be cancelled.');const items=await tx.orderItem.findMany({where:{orderId:id},orderBy:{variantId:'asc'}});for(const item of items)await tx.productVariant.update({where:{id:item.variantId},data:{stock:{increment:item.quantity}}});await audit(tx,res.locals.user.id,'ORDER_CANCEL',id);await queueOrderNotice(tx,id,'CANCELLED');});res.status(204).end();
+  await db.$transaction(async tx=>{const changed=await tx.order.updateMany({where:{id,status:'PENDING_PAYMENT',gatewayState:'NEW',fulfillment:'UNFULFILLED'},data:{status:'CANCELLED'}});if(!changed.count)throw new HttpError(409,'Only orders without started gateway payment can be cancelled.');const items=await tx.orderItem.findMany({where:{orderId:id},orderBy:{variantId:'asc'}});for(const item of items){const before=await lockStock(tx,item.variantId);await moveStock(tx,before,item.quantity,0,{kind:'ORDER_CANCELLED',reason:'Administrator cancelled unfulfilled order',actor:res.locals.user,orderId:id,orderItemId:item.id});}await audit(tx,res.locals.user.id,'ORDER_CANCEL',id);await queueOrderNotice(tx,id,'CANCELLED');});res.status(204).end();
  }));
  router.post('/orders/:id/reconcile',wrap(async(req,res)=>{
   if(!gateway)throw new HttpError(503,'Test payment provider is not configured.');

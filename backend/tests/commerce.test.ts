@@ -45,5 +45,12 @@ test('coupon recalculation, order discount snapshot, return ownership and transi
  await admin.patch('/api/admin/commerce/returns/'+ret.id).set('Origin',origin).send({status:'RECEIVED',reviewNote:'Test'}).expect(200);
  assert.equal((await customer.get('/api/returns/'+order.id).expect(200)).body.request.status,'RECEIVED');
  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:variantId}})).stock,1);
+ const inspection='/api/admin/commerce/returns/'+ret.id+'/inspection';
+ const item=order.items[0];
+ await customer.get(inspection).expect(403);
+ await admin.post(inspection).set('Origin',origin).send({orderItemId:item.id,quantity:1,condition:'DAMAGED',reason:'Torn fabric'}).expect(200);
+ await admin.post(inspection).set('Origin',origin).send({orderItemId:item.id,quantity:1,condition:'SELLABLE',reason:'Duplicate inspection'}).expect(409);
+ const balance=await db.productVariant.findUniqueOrThrow({where:{id:variantId}});assert.equal(balance.stock,1);assert.equal(balance.damagedStock,1);
+ assert.equal((await admin.get(inspection).expect(200)).body.items[0].inspected,1);
  assert.equal((await db.order.findUniqueOrThrow({where:{id:order.id}})).status,'PAID');
 });

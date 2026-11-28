@@ -8,6 +8,7 @@ import { requireUser,requireCustomer } from '../auth/session.js';
 import type { Gateway,GatewayPayment } from '../payments/gateway.js';
 import {queueOrderNotice,whatsappTestAvailable} from './notifications.js';
 import {sendOrderDocument} from './documents.js';
+import {recordStock,lockStock,moveStock} from '../inventory/ledger.js';
 const uuid=z.string().uuid();
 const orderInclude={items:true} as const;
 const publicOrder=(o:Prisma.OrderGetPayload<{include:typeof orderInclude}>)=>({id:o.id,whatsappOptedIn:!!o.whatsappNumber,paymentMethod:o.paymentMethod,status:o.status,gatewayState:o.gatewayState,fulfillment:o.fulfillment,trackingNumber:o.trackingNumber,carrier:o.carrier,subtotalPaise:o.subtotalPaise,shippingPaise:o.shippingPaise,discountPaise:o.discountPaise,couponCode:o.couponCode,totalPaise:o.totalPaise,address:o.addressSnapshot,items:o.items,createdAt:o.createdAt,paidAt:o.paidAt});
@@ -68,14 +69,14 @@ export function orderRoutes(gateway?:Gateway){
    const address=await tx.address.findFirst({where:{id:addressId,userId}});if(!address)throw new HttpError(404,'Address not found.');
    const rows=await tx.cartItem.findMany({where:{userId},include:{variant:{include:{product:true}}},orderBy:{variantId:'asc'},take:101});
    if(!rows.length||rows.length>100)throw new HttpError(400,'Bag must contain 1–100 distinct items.');
-   const items=[];let subtotal=0;
+   const items=[];const balances:{id:string;stock:number;damagedStock:number;quantity:number}[]=[];let subtotal=0;
    for(const row of rows){
     const v=row.variant,p=v.product;
     if(!p.published||v.stock<row.quantity)throw new HttpError(409,'Bag inventory changed. Review your selection.');
     // Lock current product to prevent a concurrent price/publication edit.
     const current=await tx.$queryRaw<{pricePaise:number;published:boolean}[]> `SELECT "pricePaise","published" FROM "Product" WHERE "id" = ${p.id} FOR SHARE`;
     if(!current[0]?.published||current[0].pricePaise!==p.pricePaise)throw new HttpError(409,'Product changed. Refresh your bag.');
-    const reserved=await tx.productVariant.updateMany({where:{id:v.id,stock:{gte:row.quantity}},data:{stock:{decrement:row.quantity}}});if(!reserved.count)throw new HttpError(409,'Stock changed. Refresh your bag.');
+    const reserved=await tx.productVariant.updateMany({where:{id:v.id,stock:{gte:row.quantity}},data:{stock:{decrement:row.quantity}}});if(!reserved.count)throw new HttpError(409,'Stock changed. Refresh your bag.');const after=await tx.productVariant.findUniqueOrThrow({where:{id:v.id}});balances.push({...after,quantity:row.quantity});
     subtotal+=p.pricePaise*row.quantity;items.push({variantId:v.id,name:p.name,sku:v.sku,size:v.size,color:v.color,quantity:row.quantity,unitPricePaise:p.pricePaise});
    }
    const discount=await calculateDiscount(tx,subtotal,coupon,true);
@@ -83,6 +84,7 @@ export function orderRoutes(gateway?:Gateway){
    const total=subtotal+delivery.shippingPaise-discount.discountPaise;if(total!==expectedTotalPaise||total<100||total>2000000000)throw new HttpError(409,'Price changed or total outside supported range.');
    const {recipient,line1,city,state,postalCode,country}=address;
    const result=await tx.order.create({data:{userId,requestKey,paymentMethod,whatsappNumber,addressSnapshot:{recipient,line1,city,state,postalCode,country,...(delivery.estimate?{shippingEstimate:delivery.estimate}:{})},subtotalPaise:subtotal,shippingPaise:delivery.shippingPaise,...discount,totalPaise:total,items:{create:items}},include:orderInclude});
+   for(const balance of balances)await recordStock(tx,balance,-balance.quantity,0,{kind:'ORDER_RESERVED',reason:'Order reserved available units',orderId:result.id});
    if(paymentMethod==='COD')await queueOrderNotice(tx,result.id,'CONFIRMED');
    for(const row of rows){const removed=await tx.cartItem.deleteMany({where:{id:row.id,userId,quantity:row.quantity,updatedAt:row.updatedAt}});if(!removed.count)throw new HttpError(409,'Bag changed. Try again.');}
    return result;
@@ -94,7 +96,7 @@ export function orderRoutes(gateway?:Gateway){
   const id=uuid.parse(req.params.id),userId:string=res.locals.user.id;
   await db.$transaction(async tx=>{
    const changed=await tx.order.updateMany({where:{id,userId,status:'PENDING_PAYMENT',gatewayState:'NEW',fulfillment:'UNFULFILLED'},data:{status:'CANCELLED'}});if(!changed.count)throw new HttpError(409,'Only unfulfilled orders without started gateway payment can be cancelled.');
-   const items=await tx.orderItem.findMany({where:{orderId:id},orderBy:{variantId:'asc'}});for(const i of items)await tx.productVariant.update({where:{id:i.variantId},data:{stock:{increment:i.quantity}}});
+   const items=await tx.orderItem.findMany({where:{orderId:id},orderBy:{variantId:'asc'}});for(const i of items){const before=await lockStock(tx,i.variantId);await moveStock(tx,before,i.quantity,0,{kind:'ORDER_CANCELLED',reason:'Customer cancelled unfulfilled order',orderId:id,orderItemId:i.id});}
    await queueOrderNotice(tx,id,'CANCELLED');
   });res.status(204).end();
  }));

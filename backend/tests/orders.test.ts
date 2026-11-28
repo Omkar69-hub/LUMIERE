@@ -56,6 +56,10 @@ test('checkout reservation, idempotency, cancellation and captured payment',asyn
  assert.equal((await post('/api/orders/'+next.id+'/verify',payload).expect(200)).body.status,'PAID');
  assert.equal((await a.get('/api/orders/'+next.id).expect(200)).body.status,'PAID');
  assert.equal(await db.paymentEvent.count({where:{id:tag}}),1);
+ const moves=await db.stockMovement.findMany({where:{variantId:v.id}});
+ assert.equal(moves.filter(m=>m.kind==='ORDER_RESERVED').length,2);
+ assert.equal(moves.filter(m=>m.kind==='ORDER_CANCELLED').length,1);
+ assert.equal(moves.reduce((n,m)=>n+m.availableDelta,0),-2);
  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:v.id}})).stock,1);
  await post('/api/auth/logout',{}).expect(204);await post('/api/auth/login',{email,password}).expect(200);
  assert.equal((await a.get('/api/orders').expect(200)).body.items.length,2);
