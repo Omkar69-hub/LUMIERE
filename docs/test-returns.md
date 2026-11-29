@@ -1,0 +1,7 @@
+# Advanced returns (development only)
+- Additive migration preserves existing statuses, returns, stock and refunds. Existing reason categories are OTHER, pickup state NONE. No historical email replay.
+- Search order prefix, customer, SKU or snapshot product name; filter status, reason category or pickup. Counters are all-time exclusive stages. Analytics count requests including rejected, and ordered units, not actual returned quantities.
+- Approve, schedule simulated pickup (date IST today or later, courier and reference), record simulated collection, receive. Direct manual receipt remains available if no pickup was scheduled. Cannot receive a scheduled pickup before collection. No real carrier or appointment. No reschedule/cancel action in this version.
+- Receipt never changes stock or payment; explicit inspection from Step 164 remains required. History uses actual recorded admin events and stock inspection completion; pre-existing inspections are displayed via quantities, not fabricated events.
+- Customer sees own return, public milestones, simulated pickup details, inspection progress and refund state. Email-only notices for request/approval/rejection/schedule/collection/receipt/full inspection use existing test-only recipient gate, queue deduplication and review behavior. No refund email or real payment integration.
+- Existing refund flow unchanged. COD refunds unavailable; provider refunds require existing test gateway. No production deployment.

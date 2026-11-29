@@ -269,6 +269,11 @@ model ReturnRequest {
   id String @id @default(uuid())
   orderId String @unique
   reason String
+  reasonCategory String @default("OTHER")
+  pickupStatus String @default("NONE")
+  pickupDate String?
+  pickupCarrier String?
+  pickupReference String?
   status ReturnStatus @default(REQUESTED)
   reviewNote String?
   createdAt DateTime @default(now())
@@ -325,6 +330,13 @@ enum NotificationEvent {
   OUT_FOR_DELIVERY
   DELIVERED
   CANCELLED
+  RETURN_REQUESTED
+  RETURN_APPROVED
+  RETURN_REJECTED
+  RETURN_PICKUP_SCHEDULED
+  RETURN_PICKED_UP
+  RETURN_RECEIVED
+  RETURN_INSPECTED
 }
 enum NotificationStatus {
   PENDING

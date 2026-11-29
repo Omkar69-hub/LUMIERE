@@ -12,4 +12,4 @@ export const getConfig=()=>api<Config>('/orders/configuration');
 export const getAddresses=()=>api<Address[]>('/addresses');
 
 export type Quote={addressId:string|null;estimate:ShippingEstimate|null;subtotalPaise:number;shippingPaise:number;discountPaise:number;couponCode:string|null;totalPaise:number};
-export type ReturnRequest={id:string;orderId:string;reason:string;status:'REQUESTED'|'APPROVED'|'REJECTED'|'RECEIVED';reviewNote:string|null;createdAt:string};
+export type ReturnRequest={id:string;orderId:string;reason:string;status:'REQUESTED'|'APPROVED'|'REJECTED'|'RECEIVED';reviewNote:string|null;createdAt:string;reasonCategory:string;pickupStatus:'NONE'|'SCHEDULED'|'PICKED_UP';pickupDate:string|null;pickupCarrier:string|null;pickupReference:string|null};

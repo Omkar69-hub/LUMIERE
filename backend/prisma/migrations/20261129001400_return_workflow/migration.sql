@@ -1,0 +1,10 @@
+ALTER TABLE "ReturnRequest" ADD COLUMN "reasonCategory" TEXT NOT NULL DEFAULT 'OTHER', ADD COLUMN "pickupStatus" TEXT NOT NULL DEFAULT 'NONE', ADD COLUMN "pickupDate" TEXT, ADD COLUMN "pickupCarrier" TEXT, ADD COLUMN "pickupReference" TEXT;
+ALTER TABLE "ReturnRequest" ADD CONSTRAINT "ReturnRequest_pickup_check" CHECK ("pickupStatus" IN ('NONE','SCHEDULED','PICKED_UP'));
+ALTER TABLE "ReturnRequest" ADD CONSTRAINT "ReturnRequest_reason_category_check" CHECK ("reasonCategory" IN ('FIT','QUALITY','WRONG_ITEM','CHANGED_MIND','OTHER'));
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_REQUESTED';
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_APPROVED';
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_REJECTED';
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_PICKUP_SCHEDULED';
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_PICKED_UP';
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_RECEIVED';
+ALTER TYPE "NotificationEvent" ADD VALUE 'RETURN_INSPECTED';

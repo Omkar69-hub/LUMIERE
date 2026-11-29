@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import {renderOrderEmail} from './email-template.js';
+import {isReturnEvent,renderReturnEmail,type ReturnEvent} from '../commerce/return-email.js';
 import {db} from '../../config/database.js';
 import type {Prisma} from '../../generated/prisma/client.js';
 type Event='CONFIRMED'|'PACKING'|'SHIPPED'|'OUT_FOR_DELIVERY'|'DELIVERED'|'CANCELLED';
@@ -8,6 +9,7 @@ export async function queueOrderNotice(tx:Prisma.TransactionClient,orderId:strin
  const o=await tx.order.findUniqueOrThrow({where:{id:orderId},select:{whatsappNumber:true}});
  await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL'},...(o.whatsappNumber?[{orderId,event,channel:'WHATSAPP' as const}]:[])],skipDuplicates:true});
 }
+export async function queueReturnNotice(tx:Prisma.TransactionClient,orderId:string,event:ReturnEvent){await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL'}],skipDuplicates:true});}
 const currency=(n:number)=>'INR '+(n/100).toFixed(2);
 export function startOrderNotificationWorker(origin:string){
  // Explicit local test only. Never send to arbitrary customers or charge a live provider.
@@ -28,6 +30,13 @@ export function startOrderNotificationWorker(origin:string){
     const claim=await db.orderNotification.updateMany({where:{id:row.id,status:'PENDING'},data:{status:'SENDING'}});if(!claim.count)continue;
     try{
      const o=await db.order.findUniqueOrThrow({where:{id:row.orderId},include:{user:true,items:{include:{variant:{include:{product:{include:{images:{orderBy:{position:'asc'},take:1}}}}}}}}});
+     if(isReturnEvent(row.event)){
+      const ret=await db.returnRequest.findUnique({where:{orderId:o.id}});
+      if(row.channel!=='EMAIL'||!ret||!o.user.emailVerifiedAt||o.user.email.toLowerCase()!==process.env.ORDER_EMAIL_TEST_RECIPIENT?.trim().toLowerCase()){await db.orderNotification.update({where:{id:row.id},data:{status:'SKIPPED'}});continue;}
+      const email=renderReturnEmail(row.event,o.id,o.user.name,origin,{date:ret.pickupDate,carrier:ret.pickupCarrier,reference:ret.pickupReference});
+      await transport!.sendMail({from:process.env.SMTP_FROM,to:o.user.email,...email});
+      await db.orderNotification.update({where:{id:row.id},data:{status:'ACCEPTED'}});continue;
+     }
      const ref=o.id.slice(0,8),tracking=o.trackingNumber?'Courier: '+o.carrier+'; tracking number: '+o.trackingNumber:'Tracking details not yet available';
      const detail=row.event==='CONFIRMED'?currency(o.totalPaise)+'; '+(o.paymentMethod==='COD'?'Cash on Delivery':'Online test payment confirmed'):row.event==='SHIPPED'||row.event==='OUT_FOR_DELIVERY'?tracking:row.event==='DELIVERED'?'Thank you for shopping with LUMIÈRE.':row.event==='PACKING'?'Your items are being prepared.':'Your order was cancelled.';
      if(row.channel==='EMAIL'){
