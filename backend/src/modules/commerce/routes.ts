@@ -6,6 +6,7 @@ import {requireUser,requireAdmin,requireCustomer} from '../auth/session.js';
 import {couponCode} from './coupons.js';
 import {lockStock,moveStock} from '../inventory/ledger.js';
 import {queueReturnNotice} from '../orders/notifications.js';
+import {refundNoticeEvents} from './refund-email.js';
 import {Prisma} from '../../generated/prisma/client.js';
 const uuid=z.string().uuid();
 const coupon=z.object({percent:z.number().int().min(1).max(90),minimumPaise:z.number().int().min(0).max(2000000000),active:z.boolean(),expiresAt:z.iso.datetime().nullable()}).strict();
@@ -19,6 +20,14 @@ adminCommerce.put('/coupons/:code',wrap(async(req,res)=>{
 const categories=['FIT','QUALITY','WRONG_ITEM','CHANGED_MIND','OTHER'] as const;
 const publicActions=['RETURN_APPROVED','RETURN_REJECTED','RETURN_PICKUP_SCHEDULED','RETURN_PICKED_UP','RETURN_RECEIVED','RETURN_INSPECTED'];
 const pickupEnabled=()=>process.env.NODE_ENV!=='production';
+const pickupDate=z.iso.date();
+const pickupCalendar=new Intl.DateTimeFormat('en-IN',{
+ timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'
+});
+function pickupToday(){
+ const parts=pickupCalendar.formatToParts(new Date());
+ return ['year','month','day'].map(type=>parts.find(part=>part.type===type)?.value).join('-');
+}
 async function lockReturn(tx:Prisma.TransactionClient,id:string){
  await tx.$queryRaw`SELECT "id" FROM "ReturnRequest" WHERE "id" = ${id} FOR UPDATE`;
  const r=await tx.returnRequest.findUnique({where:{id}});if(!r)throw new HttpError(404,'Return not found.');return r;
@@ -52,13 +61,13 @@ adminCommerce.patch('/returns/:id',wrap(async(req,res)=>{
 adminCommerce.post('/returns/:id/pickup',wrap(async(req,res)=>{
  if(!pickupEnabled())throw new HttpError(503,'Simulated pickup is disabled in production.');
  const id=uuid.parse(req.params.id),v=z.discriminatedUnion('action',[
-  z.object({action:z.literal('SCHEDULE'),date:z.iso.date(),carrier:z.string().trim().min(1).max(100),reference:z.string().trim().min(1).max(100)}).strict(),
+  z.object({action:z.literal('SCHEDULE'),date:pickupDate,carrier:z.string().trim().min(1).max(100),reference:z.string().trim().min(1).max(100)}).strict(),
   z.object({action:z.literal('COLLECT'),confirm:z.literal(true)}).strict()
  ]).parse(req.body);
  await db.$transaction(async tx=>{
   const r=await lockReturn(tx,id);if(r.status!=='APPROVED')throw new HttpError(409,'Only approved returns can use test pickup.');
+  const today=pickupToday();
   if(v.action==='SCHEDULE'){
-   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
    if(v.date<today)throw new HttpError(400,'Pickup date must not be in the past (IST).');
    if(r.pickupStatus!=='NONE')throw new HttpError(409,'Pickup already scheduled.');
    await tx.returnRequest.update({where:{id},data:{pickupStatus:'SCHEDULED',pickupDate:v.date,pickupCarrier:v.carrier,pickupReference:v.reference}});
@@ -66,6 +75,9 @@ adminCommerce.post('/returns/:id/pickup',wrap(async(req,res)=>{
    await queueReturnNotice(tx,r.orderId,'RETURN_PICKUP_SCHEDULED');
   }else{
    if(r.pickupStatus!=='SCHEDULED')throw new HttpError(409,'Schedule pickup before recording collection.');
+   const scheduledDate=pickupDate.safeParse(r.pickupDate);
+   if(!scheduledDate.success)throw new HttpError(409,'The scheduled pickup date is missing or invalid. Collection cannot be recorded.');
+   if(scheduledDate.data>today)throw new HttpError(409,'Pickup can be recorded on or after '+scheduledDate.data+' (IST).');
    await tx.returnRequest.update({where:{id},data:{pickupStatus:'PICKED_UP'}});
    await tx.adminEvent.create({data:{actorId:res.locals.user.id,action:'RETURN_PICKED_UP',targetId:id}});
    await queueReturnNotice(tx,r.orderId,'RETURN_PICKED_UP');
@@ -75,8 +87,26 @@ adminCommerce.post('/returns/:id/pickup',wrap(async(req,res)=>{
 adminCommerce.get('/returns/:id/inspection',wrap(async(req,res)=>{
  const id=uuid.parse(req.params.id),r=await db.returnRequest.findUnique({where:{id},include:{order:{include:{items:true}}}});
  if(!r||r.status!=='RECEIVED')throw new HttpError(409,'Return must be received before inspection.');
- const moves=await db.stockMovement.findMany({where:{orderItemId:{in:r.order.items.map(i=>i.id)},kind:{in:['RETURN_SELLABLE','RETURN_DAMAGED']}}});
- res.json({items:r.order.items.map(i=>({id:i.id,sku:i.sku,name:i.name,size:i.size,color:i.color,quantity:i.quantity,inspected:moves.filter(m=>m.orderItemId===i.id).reduce((n,m)=>n+m.availableDelta+m.damagedDelta,0)}))});
+ const moves=await db.stockMovement.findMany({
+  where:{orderItemId:{in:r.order.items.map(i=>i.id)},kind:{in:['RETURN_SELLABLE','RETURN_DAMAGED']}},
+  orderBy:[{createdAt:'asc'},{id:'asc'}],
+  select:{id:true,orderItemId:true,availableDelta:true,damagedDelta:true,reason:true,actorName:true,createdAt:true}
+ });
+ const recordsByItem=new Map<string,Omit<(typeof moves)[number],'orderItemId'>[]>();
+ for(const {orderItemId,...record} of moves){
+  if(!orderItemId)continue;
+  const records=recordsByItem.get(orderItemId)??[];
+  records.push(record);
+  recordsByItem.set(orderItemId,records);
+ }
+ res.json({items:r.order.items.map(({id,sku,name,size,color,quantity})=>{
+  const records=(recordsByItem.get(id)??[]).map(({availableDelta,damagedDelta,actorName,...record})=>({
+   ...record,sellableQuantity:availableDelta,damagedQuantity:damagedDelta,inspector:actorName
+  }));
+  const sellableQuantity=records.reduce((total,record)=>total+record.sellableQuantity,0);
+  const damagedQuantity=records.reduce((total,record)=>total+record.damagedQuantity,0);
+  return {id,sku,name,size,color,quantity,inspected:sellableQuantity+damagedQuantity,sellableQuantity,damagedQuantity,records};
+ })});
 }));
 adminCommerce.post('/returns/:id/inspection',wrap(async(req,res)=>{
  const id=uuid.parse(req.params.id),v=z.object({orderItemId:uuid,quantity:z.number().int().min(1).max(1000000),condition:z.enum(['SELLABLE','DAMAGED']),reason:z.string().trim().min(3).max(500)}).strict().parse(req.body);
@@ -103,7 +133,10 @@ customerReturns.get('/:orderId',wrap(async(req,res)=>{
  const orderId=uuid.parse(req.params.orderId);
  const order=await db.order.findFirst({where:{id:orderId,userId:res.locals.user.id},select:{id:true,returnRequest:true,refund:{select:{status:true,amountPaise:true}}}});if(!order)throw new HttpError(404,'Order not found.');
  const ret=order.returnRequest;
- const history=ret?await db.adminEvent.findMany({where:{targetId:ret.id,action:{in:publicActions}},select:{id:true,action:true,createdAt:true},orderBy:[{createdAt:'asc'},{id:'asc'}],take:100}):[];
+ const history=ret?await db.adminEvent.findMany({
+  where:{OR:[{targetId:ret.id,action:{in:publicActions}},{targetId:orderId,action:{in:refundNoticeEvents}}]},
+  select:{id:true,action:true,createdAt:true},orderBy:[{createdAt:'asc'},{id:'asc'}],take:100
+ }):[];
  const inspected=ret?.status==='RECEIVED'?await db.stockMovement.aggregate({where:{orderId,kind:{in:['RETURN_SELLABLE','RETURN_DAMAGED']}},_sum:{availableDelta:true,damagedDelta:true}}):null;
  const itemTotals=ret?await db.orderItem.aggregate({where:{orderId},_sum:{quantity:true}}):null;
  res.json({request:ret,refund:order.refund,history,inspection:{inspected:(inspected?._sum.availableDelta??0)+(inspected?._sum.damagedDelta??0),ordered:itemTotals?._sum.quantity??0}});

@@ -65,3 +65,11 @@
 @media(hover:hover) and (pointer:fine){.account-page .account-metric:hover,.admin-shell .admin-kpi:hover{transform:translateY(-3px);border-color:#b9a283;box-shadow:0 12px 24px #5d43231a}.account-page .account-metric:hover::before,.admin-shell .admin-kpi:hover::before{opacity:1}.account-page .account-metric:hover::after,.admin-shell .admin-kpi:hover::after{transform:scaleX(1)}.account-page .account-order-summary:hover img,.account-page .account-saved-photo:hover img{transform:scale(1.045)}}
 @media(max-width:760px){.account-page .account-sidebar{border-radius:7px 7px 0 0}.account-page .studio-hero,.admin-shell .studio-hero{grid-template-columns:minmax(0,1fr);gap:.25rem;min-height:0;padding:1.2rem;isolation:isolate}.studio-hero-copy{z-index:1}.studio-emblem{position:absolute;z-index:-1;right:-28px;top:3px;width:155px;opacity:.25}.studio-emblem-caption{display:none}.account-page .studio-hero h1,.admin-shell .studio-hero h1{font-size:2.6rem}.account-page .studio-hero p:not(.eyebrow),.studio-hero-description{font-size:.8rem;max-width:27ch}.account-page .studio-hero .eyebrow,.admin-shell .studio-hero .eyebrow{font-size:.6rem;letter-spacing:.13em}.account-page .account-metric>svg,.admin-shell .admin-kpi>.admin-icon{padding:6px}.account-page .account-metric,.admin-shell .admin-kpi{min-width:0}}
 @media(prefers-reduced-motion:reduce){.account-page .account-workspace *, .admin-shell .admin-body *,.account-page .account-sidebar *,.admin-shell .admin-sidebar *,.studio-hero::before,.studio-hero::after,.account-page .account-metric::before,.account-page .account-metric::after,.admin-shell .admin-kpi::before,.admin-shell .admin-kpi::after{animation:none!important;transition:none!important}.studio-hero::after{opacity:0}.account-page .account-metric:hover,.admin-shell .admin-kpi:hover,.account-page .account-order-summary:hover img,.account-page .account-saved-photo:hover img,.studio-hero-link:hover svg{transform:none!important}.studio-chart-line{stroke-dashoffset:0}}
+
+/* Customer hero contrast safeguard */
+.account-page .studio-hero .eyebrow{color:#f5e1c5}
+.account-page .studio-hero p:not(.eyebrow){color:#f5f1ea}
+.account-page .studio-hero .studio-hero-link{color:#f5e1c5}
+
+/* Admin hero contrast safeguard */
+.admin-shell .studio-hero .studio-hero-description{color:#f5f1ea}

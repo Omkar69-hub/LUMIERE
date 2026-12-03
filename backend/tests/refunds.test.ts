@@ -10,8 +10,8 @@ import type {Gateway,GatewayRefund} from '../src/modules/payments/gateway.js';
 const origin='http://localhost:5173';
 if(!process.env.TEST_DATABASE_URL||process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Use isolated test database.');
 const tag=randomUUID(),emails=[tag+'-admin@example.invalid',tag+'-customer@example.invalid'],password='Refund test password 123';
-let calls=0;let provider:GatewayRefund;
-const gateway:Gateway={keyId:'rzp_test_fixture',createOrder:async()=>{throw new Error('not used');},fetchPayment:async()=>{throw new Error('not used');},verifyCheckout:()=>false,verifyWebhook:()=>false,createRefund:async(id,amount,receipt)=>{calls++;provider={id:'rfnd_fixture',payment_id:id,amount,currency:'INR',status:'pending',receipt};return provider;},fetchRefund:async()=>provider};
+let calls=0,ambiguous=false;let provider:GatewayRefund;
+const gateway:Gateway={keyId:'rzp_test_fixture',createOrder:async()=>{throw new Error('not used');},fetchPayment:async()=>{throw new Error('not used');},verifyCheckout:()=>false,verifyWebhook:()=>false,createRefund:async(id,amount,receipt)=>{calls++;if(ambiguous)throw new Error('Fixture provider timeout');provider={id:'rfnd_fixture',payment_id:id,amount,currency:'INR',status:'pending',receipt};return provider;},fetchRefund:async()=>provider};
 const app=createApp(origin,undefined,gateway),admin=request.agent(app),customer=request.agent(app);
 after(async()=>{const users=await db.user.findMany({where:{email:{in:emails}},select:{id:true}}),ids=users.map(u=>u.id);await db.adminEvent.deleteMany({where:{actorId:{in:ids}}});await db.refund.deleteMany({where:{order:{userId:{in:ids}}}});await db.returnRequest.deleteMany({where:{order:{userId:{in:ids}}}});await db.order.deleteMany({where:{userId:{in:ids}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();});
 test('refund authorization, single provider request and verified status',async()=>{
@@ -21,10 +21,66 @@ test('refund authorization, single provider request and verified status',async()
  const order=await db.order.create({data:{userId:users[1].id,requestKey:tag,addressSnapshot:{recipient:'Test'},subtotalPaise:1000,shippingPaise:0,totalPaise:1000,status:'PAID',fulfillment:'DELIVERED',providerPaymentId:'pay_'+tag,paidAt:new Date(),returnRequest:{create:{reason:'Fixture reason',status:'RECEIVED'}}}});
  const url='/api/admin/refunds/'+order.id;
  await customer.post(url).set('Origin',origin).send({confirm:true}).expect(403);
- const refund=(await admin.post(url).set('Origin',origin).send({confirm:true}).expect(201)).body;assert.equal(refund.status,'PENDING');
+ await request(app).get(url).expect(401);
+ await request(app).post(url).set('Origin',origin).send({confirm:true}).expect(401);
+ await request(app).post(url+'/reconcile').set('Origin',origin).send({refundId:'rfnd_fixture'}).expect(401);
+ await customer.get(url).expect(403);
+ await customer.post(url+'/reconcile').set('Origin',origin).send({refundId:'rfnd_fixture'}).expect(403);
+ await admin.post(url).set('Origin',origin).send({confirm:true,amountPaise:1}).expect(400);
+ const creates=await Promise.all([1,2].map(()=>admin.post(url).set('Origin',origin).send({confirm:true})));
+ assert.deepEqual(creates.map(result=>result.status).sort(),[201,409]);
+ const refund=creates.find(result=>result.status===201)!.body;
+ assert.equal(refund.status,'PENDING');assert.equal(refund.channel,'RAZORPAY');
+ assert.equal(provider.amount,1000);
  await admin.post(url).set('Origin',origin).send({confirm:true}).expect(409);assert.equal(calls,1);
  provider={...provider,amount:1,status:'processed'};await admin.post(url+'/reconcile').set('Origin',origin).send({refundId:'rfnd_fixture'}).expect(409);
- provider={...provider,amount:1000};await admin.post(url+'/reconcile').set('Origin',origin).send({refundId:'rfnd_fixture'}).expect(200);
- assert.equal((await customer.get('/api/returns/'+order.id).expect(200)).body.refund.status,'PROCESSED');
+ provider={...provider,amount:1000};
+ await Promise.all([1,2].map(()=>admin.post(url+'/reconcile').set('Origin',origin).send({refundId:'rfnd_fixture'}).expect(200)));
+ provider={...provider,status:'pending'};
+ await admin.post(url+'/reconcile').set('Origin',origin).send({refundId:'rfnd_fixture'}).expect(409);
+ const journey=(await customer.get('/api/returns/'+order.id).expect(200)).body;
+ assert.equal(journey.refund.status,'PROCESSED');
+ assert.deepEqual(journey.history.map((event:{action:string})=>event.action).sort(),['REFUND_PENDING','REFUND_PROCESSED']);
+ const notices=await db.orderNotification.findMany({where:{orderId:order.id},select:{event:true,channel:true}});
+ assert.deepEqual(notices.map(notice=>notice.event).sort(),['REFUND_PENDING','REFUND_PROCESSED']);
+ assert.ok(notices.every(notice=>notice.channel==='EMAIL'));
  assert.equal((await db.order.findUniqueOrThrow({where:{id:order.id}})).status,'PAID');
+ const uncertain=await db.order.create({data:{
+  userId:users[1].id,requestKey:randomUUID(),addressSnapshot:{},subtotalPaise:1000,shippingPaise:0,totalPaise:1000,
+  status:'PAID',providerPaymentId:'pay_uncertain_'+tag,returnRequest:{create:{reason:'Fixture reason',status:'RECEIVED'}}
+ }});
+ ambiguous=true;
+ const uncertainUrl='/api/admin/refunds/'+uncertain.id;
+ await admin.post(uncertainUrl).set('Origin',origin).send({confirm:true}).expect(502);
+ await admin.post(uncertainUrl).set('Origin',origin).send({confirm:true}).expect(409);
+ assert.equal(calls,2);
+ assert.equal((await db.refund.findUniqueOrThrow({where:{orderId:uncertain.id}})).status,'REVIEW');
+ assert.equal(await db.adminEvent.count({where:{targetId:uncertain.id,action:'REFUND_REVIEW'}}),1);
+ const reviewed=await db.refund.findUniqueOrThrow({where:{orderId:uncertain.id}});
+ const reconcile=(reference:string)=>admin.post(uncertainUrl+'/reconcile').set('Origin',origin).send({refundId:reference});
+ const otherRefund=provider;
+ provider={...otherRefund,payment_id:uncertain.providerPaymentId!};
+ await reconcile(otherRefund.id).expect(409);
+ provider={...otherRefund,id:'rfnd_uncertain',receipt:reviewed.id};
+ await reconcile(provider.id).expect(409);
+ assert.equal((await db.refund.findUniqueOrThrow({where:{id:reviewed.id}})).status,'REVIEW');
+ provider={...provider,payment_id:uncertain.providerPaymentId!,currency:'USD',status:'failed'};
+ await reconcile(provider.id).expect(409);
+ provider={...provider,currency:'INR'};
+ await reconcile(provider.id).expect(200);
+ provider={...provider,status:'pending'};
+ await reconcile(provider.id).expect(409);
+ assert.equal((await db.refund.findUniqueOrThrow({where:{id:reviewed.id}})).status,'FAILED');
+ const events=await db.adminEvent.findMany({where:{targetId:uncertain.id},select:{action:true}});
+ assert.deepEqual(events.map(event=>event.action).sort(),['REFUND_CREATE','REFUND_FAILED','REFUND_REVIEW']);
+ const reviewNotices=await db.orderNotification.findMany({where:{orderId:uncertain.id},select:{event:true,channel:true}});
+ assert.deepEqual(reviewNotices.map(notice=>notice.event).sort(),['REFUND_FAILED','REFUND_REVIEW']);
+ assert.ok(reviewNotices.every(notice=>notice.channel==='EMAIL'));
+ const historical=await db.order.create({data:{
+  userId:users[1].id,requestKey:randomUUID(),addressSnapshot:{},subtotalPaise:1000,shippingPaise:0,totalPaise:1000,
+  status:'PAID',providerPaymentId:'pay_historical_'+tag,refund:{create:{status:'PROCESSED',amountPaise:1000,providerRefundId:'rfnd_historical'}}
+ },include:{refund:true}});
+ provider={id:'rfnd_historical',payment_id:historical.providerPaymentId!,receipt:historical.refund!.id,amount:1000,currency:'INR',status:'processed'};
+ await admin.post('/api/admin/refunds/'+historical.id+'/reconcile').set('Origin',origin).send({refundId:provider.id}).expect(200);
+ assert.equal(await db.orderNotification.count({where:{orderId:historical.id}}),0);
 });

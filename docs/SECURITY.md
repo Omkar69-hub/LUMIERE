@@ -21,3 +21,27 @@ Part B visual phase: existing /auth endpoints and cookie architecture preserved.
 Admin TOTP: encrypted per-account secrets, replay-protected counter, rate-limited verification bound to the current session, 12-hour maximum step-up, production fail-closed, local-only enrollment and session revocation. Development without enrolled MFA remains supported unless strict flag enabled. New tests pending; distributed throttling and key rotation operational procedures still required.
 
 Final QA hardening: bind API to loopback by default, no-store on webhook responses, explicit oversized-body/unsupported-encoding handling, email verification token consumption uses the same account row lock as password reset, reject stale account data after failed session refetch. Development robots and metadata explicitly prohibit indexing. No claim of production security certification.
+
+## Development baseline security review - 3 December 2026
+
+- Local dependency audit: zero reported vulnerabilities in both full and production-only npm audits after updating cross-spawn to 7.1.2.
+- Post-remediation backend regression: 24 passed, zero failed or skipped.
+- Production requires an HTTPS application origin, secure session cookies and admin MFA.
+- Same-origin mutation checks, Helmet, API no-store headers and request limits remain enabled.
+- Manual COD refund approval and simulated settlement enforce authorization, inspection eligibility, amount validation and idempotency.
+- Refund notifications are restricted to the verified account owner matching the configured test recipient.
+- Uncertain notification deliveries enter manual review without automatic resending.
+- Test COD, simulated refunds, mock shipping, test documents and order notification delivery are restricted from production operation.
+- Razorpay accepts complete test-mode credentials only.
+- Environment files are ignored by Git; the tracked filename scan found no matching sensitive files.
+
+### Outstanding security and release requirements
+
+- Configure and verify production HTTPS, reverse proxy, CSP and trusted client IP handling.
+- Implement distributed abuse prevention and account-based throttling.
+- Establish secret rotation, MFA recovery, monitoring and incident response procedures.
+- Complete independent security review.
+- Review PostgreSQL query concurrency before upgrading to pg 9. The current warning originates through the Prisma PostgreSQL adapter; all current backend tests pass.
+- Retain Prisma 7.10.1 and the tested dependency lockfile for this baseline.
+
+No production security certification or public commercial launch is authorized.

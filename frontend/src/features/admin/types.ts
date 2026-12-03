@@ -1,10 +1,10 @@
-import type {Order} from '../orders/api';
+import type {Order,RefundSummary} from '../orders/api';
 export type Taxonomy={id:string;name:string;slug:string;_count:{products:number}};
 export type Variant={id:string;sku:string;size:string;color:string;stock:number};
 export type Image={url:string;alt:string};
 export type Product={id:string;slug:string;name:string;description:string;pricePaise:number;published:boolean;categoryId:string;brandId:string;images:Image[];variants:Variant[]};
 export type Customer={id:string;name:string;email:string;mobile:string;emailVerifiedAt:string|null;suspendedAt:string|null;createdAt:string;_count:{orders:number}};
-export type AdminOrder=Omit<Order,'address'>&{addressSnapshot:Order['address'];user:{id:string;name:string;email:string};providerOrderId:string|null;providerPaymentId:string|null;notifications?:{id:string;event:string;channel:string;status:string}[]};
+export type AdminOrder=Omit<Order,'address'>&{addressSnapshot:Order['address'];user:{id:string;name:string;email:string};providerOrderId:string|null;providerPaymentId:string|null;refund?:RefundSummary|null;notifications?:{id:string;event:string;channel:string;status:string}[]};
 export type Page<T>={items:T[];hasMore:boolean};
 export type Overview={testMode:boolean;days:number;customers:number;products:number;variants:number;lowStock:number;orders:number;pending:number;paid:number;revenuePaise:number;availableStock:number;openSupport:number;requestedReturns:number;approvedReturns:number;receivedReturns:number;recent:(Pick<AdminOrder,'id'|'status'|'fulfillment'|'paymentMethod'|'totalPaise'|'createdAt'>&{user:{name:string}})[];alerts:{id:string;sku:string;size:string;color:string;stock:number;product:{name:string}}[];top:{name:string;quantity:number}[];series:{day:string;revenuePaise:number;orders:number}[]};
 export type Event={id:string;action:string;targetId:string;createdAt:string;actor:{name:string;id:string}};

@@ -89,7 +89,7 @@ export function adminRoutes(gateway?:Gateway){
   const rows=await db.order.findMany({where,include:orderInclude,orderBy:[{createdAt:'desc'},{id:'asc'}],skip:(page-1)*25,take:26});res.json({items:rows.slice(0,25),hasMore:rows.length>25});
  }));
  router.get('/orders/:id/documents/:kind',wrap(async(req,res)=>{const kind=z.enum(['summary','shipping-label','packing-slip']).parse(req.params.kind);const o=await db.order.findUnique({where:{id:uuid.parse(req.params.id)},include:{items:{orderBy:{id:'asc'}},refund:{select:{status:true,amountPaise:true}}}});if(!o)throw new HttpError(404,'Order not found.');await sendOrderDocument(res,o,kind);}));
- router.get('/orders/:id',wrap(async(req,res)=>{const order=await db.order.findUnique({where:{id:uuid.parse(req.params.id)},include:{...orderInclude,notifications:{orderBy:{createdAt:'asc'}}}});if(!order)throw new HttpError(404,'Order not found.');res.json(order);}));
+ router.get('/orders/:id',wrap(async(req,res)=>{const order=await db.order.findUnique({where:{id:uuid.parse(req.params.id)},include:{...orderInclude,refund:{select:{status:true,amountPaise:true}},notifications:{orderBy:{createdAt:'asc'}}}});if(!order)throw new HttpError(404,'Order not found.');res.json(order);}));
  router.patch('/orders/:id/fulfillment',wrap(async(req,res)=>{
   const id=uuid.parse(req.params.id),v=z.object({status:z.enum(['PACKING','SHIPPED','OUT_FOR_DELIVERY','DELIVERED']),carrier:text.optional(),trackingNumber:text.optional(),cashCollected:z.literal(true).optional()}).strict().parse(req.body);
   if(v.status==='SHIPPED'&&(!v.carrier||!v.trackingNumber))throw new HttpError(400,'Carrier and tracking number are required.');

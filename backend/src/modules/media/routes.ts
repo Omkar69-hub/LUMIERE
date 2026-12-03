@@ -26,7 +26,17 @@ media.post('/upload',rateLimit({windowMs:60000,limit:10,standardHeaders:'draft-7
  const body=new FormData();for(const [k,v] of Object.entries(params))body.append(k,v);
  body.append('api_key',config.key);body.append('signature',signature);body.append('file',new Blob([new Uint8Array(req.body)],{type}), 'upload.'+(type==='image/jpeg'?'jpg':type.split('/')[1]));
  const result=await fetch('https://api.cloudinary.com/v1_1/'+config.cloud+'/image/upload',{method:'POST',body,signal:AbortSignal.timeout(20000)});
- if(!result.ok)throw new HttpError(502,'Image provider rejected the upload.');
+ if (!result.ok) {
+  const details = await result.text();
+  console.error(
+    'Cloudinary error:',
+    result.status,
+    details
+      .replaceAll(config.secret, '[REDACTED]')
+      .replaceAll(config.key, '[REDACTED]')
+  );
+  throw new HttpError(502, 'Image provider rejected the upload.');
+}
  const asset=z.object({public_id:z.string(),secure_url:z.string().url(),width:z.number().int().positive(),height:z.number().int().positive(),format:z.enum(['jpg','jpeg','png','webp'])}).parse(await result.json());
  const url=new URL(asset.secure_url);
  if(asset.public_id!==publicId||url.protocol!=='https:'||url.hostname!=='res.cloudinary.com'||!url.pathname.startsWith('/'+config.cloud+'/image/upload/'))throw new HttpError(502,'Unexpected media provider response.');

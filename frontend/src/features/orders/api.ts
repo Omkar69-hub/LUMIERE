@@ -13,3 +13,20 @@ export const getAddresses=()=>api<Address[]>('/addresses');
 
 export type Quote={addressId:string|null;estimate:ShippingEstimate|null;subtotalPaise:number;shippingPaise:number;discountPaise:number;couponCode:string|null;totalPaise:number};
 export type ReturnRequest={id:string;orderId:string;reason:string;status:'REQUESTED'|'APPROVED'|'REJECTED'|'RECEIVED';reviewNote:string|null;createdAt:string;reasonCategory:string;pickupStatus:'NONE'|'SCHEDULED'|'PICKED_UP';pickupDate:string|null;pickupCarrier:string|null;pickupReference:string|null};
+
+export type RefundSummary={status:string;amountPaise:number};
+export function refundStatusLabel(status:string){
+ if(status==='APPROVED')return refundEventLabels.REFUND_COD_APPROVED;
+ if(status==='SIMULATED_SETTLED')return refundEventLabels.REFUND_COD_SIMULATED_SETTLED;
+ if(status==='CREATING')return 'Online test refund request recorded';
+ return refundEventLabels['REFUND_'+status]??'Online test refund update';
+}
+
+export const refundEventLabels:Readonly<Record<string,string>>={
+ REFUND_COD_APPROVED:'Simulated COD refund approved',
+ REFUND_COD_SIMULATED_SETTLED:'Simulated COD settlement recorded',
+ REFUND_PENDING:'Online test refund pending',
+ REFUND_PROCESSED:'Online test refund processed',
+ REFUND_FAILED:'Online test refund unsuccessful',
+ REFUND_REVIEW:'Online test refund status being checked'
+};

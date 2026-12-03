@@ -27,6 +27,8 @@ model User {
   mfaSecret String?
   mfaLastCounter BigInt?
   adminEvents AdminEvent[]
+  approvedRefunds Refund[] @relation("RefundApproval")
+  settledRefunds Refund[] @relation("RefundSettlement")
   termsAcceptedAt DateTime
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -282,19 +284,42 @@ model ReturnRequest {
   @@index([status,createdAt])
 }
 
+enum RefundChannel {
+  RAZORPAY
+  COD_MANUAL
+}
+enum CodRefundMethod {
+  CASH
+  UPI
+  BANK_TRANSFER
+}
 enum RefundStatus {
   CREATING
   PENDING
   PROCESSED
   FAILED
   REVIEW
+  APPROVED
+  SIMULATED_SETTLED
 }
 model Refund {
   id String @id @default(uuid())
   orderId String @unique
   amountPaise Int
+  channel RefundChannel @default(RAZORPAY)
   status RefundStatus @default(CREATING)
   providerRefundId String? @unique
+  reason String?
+  method CodRefundMethod?
+  payoutReference String? @unique
+  approvedAt DateTime?
+  approvedById String?
+  approvedBy User? @relation("RefundApproval",fields:[approvedById],references:[id],onDelete:Restrict)
+  approvalKey String? @unique
+  settledAt DateTime?
+  settledById String?
+  settledBy User? @relation("RefundSettlement",fields:[settledById],references:[id],onDelete:Restrict)
+  settlementKey String? @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   order Order @relation(fields:[orderId],references:[id],onDelete:Restrict)
@@ -337,6 +362,12 @@ enum NotificationEvent {
   RETURN_PICKED_UP
   RETURN_RECEIVED
   RETURN_INSPECTED
+  REFUND_COD_APPROVED
+  REFUND_COD_SIMULATED_SETTLED
+  REFUND_PENDING
+  REFUND_PROCESSED
+  REFUND_FAILED
+  REFUND_REVIEW
 }
 enum NotificationStatus {
   PENDING
