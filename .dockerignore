@@ -1,0 +1,17 @@
+.git
+**/.git
+**/.env
+**/.env.*
+**/.npmrc
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+**/*.dump
+**/*.bak
+**/*.pem
+**/*.key
+**/*.pfx
+**/test-results
+**/playwright-report
+backend/src/generated

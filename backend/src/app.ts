@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import express from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -17,8 +18,12 @@ import { users,addresses } from './modules/users/routes.js';
 import { requireUser,requireAdmin } from './modules/auth/session.js';
 import { errorHandler } from './middleware/http.js';
 import type { Mailer } from './config/mail.js';
-export function createApp(origin:string,mailer?:Mailer,gateway?:Gateway){
-  const app=express();app.disable('x-powered-by');app.use(helmet({strictTransportSecurity:process.env.NODE_ENV==='production'?undefined:false}));app.use('/api',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});app.post('/api/payments/webhook',express.raw({type:'application/json',limit:'64kb'}),webhookRoute(gateway));app.use(express.json({limit:'32kb'}));app.use(cookieParser());
+export function createApp(origin:string,mailer?:Mailer,gateway?:Gateway,trustedProxyIp?:string){
+  const app=express();
+  if(trustedProxyIp!==undefined){
+    if(isIP(trustedProxyIp)!==4)throw new Error('TRUSTED_PROXY_IP must be a single IPv4 address.');
+    app.set('trust proxy',(address:string,hop:number)=>hop===0&&(address===trustedProxyIp||address==='::ffff:'+trustedProxyIp));
+  }app.disable('x-powered-by');app.use(helmet({strictTransportSecurity:process.env.NODE_ENV==='production'?undefined:false}));app.use('/api',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});app.post('/api/payments/webhook',express.raw({type:'application/json',limit:'64kb'}),webhookRoute(gateway));app.use(express.json({limit:'32kb'}));app.use(cookieParser());
   // Same-origin architecture; no cross-origin credentials. Reject unsafe requests without exact trusted Origin.
   app.use('/api',(req,res,next)=>{
     res.set('Cache-Control','no-store');

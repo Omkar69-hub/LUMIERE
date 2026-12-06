@@ -1,7 +1,7 @@
 name: Verify foundation
 on:
   push:
-    branches: [development]
+    branches: [development, deployment/local-staging]
   pull_request:
     branches: [main]
 permissions:
