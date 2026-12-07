@@ -1,0 +1,64 @@
+# PREPARATION ONLY - DO NOT DEPLOY PUBLICLY.
+name: lumiere-production
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: lumiere_production
+      POSTGRES_USER: lumiere_dbadmin
+      POSTGRES_PASSWORD: ${LUMIERE_PRODUCTION_DB_ADMIN_PASSWORD:?Missing database administrator password}
+    volumes:
+      - production_postgres_data:/var/lib/postgresql/data
+    networks:
+      - private
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lumiere_dbadmin -d lumiere_production"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    image: lumiere-production-backend:prepared
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      APP_ORIGIN: https://${LUMIERE_PUBLIC_DOMAIN:?Missing public domain}
+      DATABASE_URL: postgresql://lumiere_app:${LUMIERE_PRODUCTION_DB_APP_PASSWORD:?Missing application password}@postgres:5432/lumiere_production
+      ADMIN_MFA_REQUIRED: "true"
+      ADMIN_MFA_ENCRYPTION_KEY: ${LUMIERE_PRODUCTION_MFA_KEY:?Missing MFA key}
+      COD_TEST_ENABLED: "false"
+      SHIPPING_TEST_ENABLED: "false"
+      ORDER_EMAIL_TEST_ENABLED: "false"
+      ORDER_WHATSAPP_TEST_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - private
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  tools:
+    image: lumiere-production-tools:prepared
+    profiles:
+      - tools
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://lumiere_migrator:${LUMIERE_PRODUCTION_DB_MIGRATION_PASSWORD:?Missing migration password}@postgres:5432/lumiere_production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - private
+
+networks:
+  private:
+    internal: true
+
+volumes:
+  production_postgres_data:
