@@ -5,10 +5,37 @@ import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { db } from '../src/config/database.js';
 import { createApp } from '../src/app.js';
+import {createAuthMailer} from '../src/config/mail.js';
 const origin='http://localhost:5173';
 if(!process.env.TEST_DATABASE_URL||process.env.DATABASE_URL!==process.env.TEST_DATABASE_URL)throw new Error('Use an isolated migrated test database: DATABASE_URL must equal TEST_DATABASE_URL.');
 const delivered:{purpose:string;url:string}[]=[];
-const app=createApp(origin,async(_email,purpose,url)=>{delivered.push({purpose,url});});
+const app=createApp(origin,createAuthMailer(origin,async(to,message)=>{
+ const url=message.text.split('\n\n').find(
+  part=>part.startsWith(origin+'/')
+ );
+ assert.ok(url);
+
+ const parsed=new URL(url);
+ const purpose=parsed.pathname==='/verify-email'
+  ? 'VERIFY_EMAIL'
+  : 'RESET_PASSWORD';
+
+ assert.ok(message.html.includes(url));
+ assert.match(
+  message.subject,
+  purpose==='VERIFY_EMAIL'?/Verify/:/Reset/
+ );
+
+ assert.match(
+  message.html,
+  purpose==='VERIFY_EMAIL'
+   ? /VERIFY MY EMAIL/
+   : /RESET PASSWORD/
+ );
+
+ delivered.push({purpose,url});
+ return [to];
+}));
 const email='test-'+randomUUID()+'@example.invalid';
 const password='A long test password 123';
 const nextPassword='Another long test password 456';
