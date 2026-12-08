@@ -14,6 +14,17 @@ const gateway:Gateway={keyId:'rzp_test_fixture',createOrder:async()=>{throw new 
 const app=createApp(origin,undefined,gateway),admin=request.agent(app),customer=request.agent(app),other=request.agent(app);
 after(async()=>{const users=await db.user.findMany({where:{email:{in:emails}},select:{id:true}}),ids=users.map(u=>u.id);await db.adminEvent.deleteMany({where:{actorId:{in:ids}}});await db.returnRequest.deleteMany({where:{order:{userId:{in:ids}}}});await db.orderItem.deleteMany({where:{order:{userId:{in:ids}}}});await db.order.deleteMany({where:{userId:{in:ids}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.coupon.deleteMany({where:{code}});await db.product.deleteMany({where:{slug:tag}});await db.category.deleteMany({where:{slug:tag}});await db.brand.deleteMany({where:{slug:tag}});await db.$disconnect();});
 test('coupon recalculation, order discount snapshot, return ownership and transitions',async t=>{
+
+ const originalShippingFlag=process.env.SHIPPING_TEST_ENABLED;
+ process.env.SHIPPING_TEST_ENABLED='false';
+
+ t.after(()=>{
+  if(originalShippingFlag===undefined)
+   delete process.env.SHIPPING_TEST_ENABLED;
+  else
+   process.env.SHIPPING_TEST_ENABLED=originalShippingFlag;
+ });
+
  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-31T18:29:59.999Z')});
  const hash=await hashPassword(password);
  const users=await Promise.all(emails.map((email,i)=>db.user.create({data:{email,name:'Test account',mobile:'9999999999',role:i===0?'ADMIN':'CUSTOMER',passwordHash:hash,termsAcceptedAt:new Date(),emailVerifiedAt:new Date()}})));

@@ -16,7 +16,18 @@ const gateway:Gateway={keyId:'rzp_test_fixture',createOrder:async amount=>{creat
 const app=createApp(origin,undefined,gateway),a=request.agent(app);
 const post=(path:string,body:unknown)=>a.post(path).set('Origin',origin).send(body);
 after(async()=>{const user=await db.user.findUnique({where:{email}});if(user){await db.orderItem.deleteMany({where:{order:{userId:user.id}}});await db.order.deleteMany({where:{userId:user.id}});await db.user.delete({where:{id:user.id}});}await db.paymentEvent.deleteMany({where:{id:tag}});await db.product.deleteMany({where:{slug:tag}});await db.category.deleteMany({where:{slug:tag}});await db.brand.deleteMany({where:{slug:tag}});await db.$disconnect();});
-test('checkout reservation, idempotency, cancellation and captured payment',async()=>{
+test('checkout reservation, idempotency, cancellation and captured payment',async t=>{
+
+ const originalShippingFlag=process.env.SHIPPING_TEST_ENABLED;
+ process.env.SHIPPING_TEST_ENABLED='false';
+
+ t.after(()=>{
+  if(originalShippingFlag===undefined)
+   delete process.env.SHIPPING_TEST_ENABLED;
+  else
+   process.env.SHIPPING_TEST_ENABLED=originalShippingFlag;
+ });
+
  const c=await db.category.create({data:{slug:tag,name:'Test'}}),b=await db.brand.create({data:{slug:tag,name:'Test'}});
  const p=await db.product.create({data:{slug:tag,name:'Test',description:'Fixture',published:true,pricePaise:100000,categoryId:c.id,brandId:b.id,variants:{create:{sku:tag,size:'M',color:'Sand',stock:3}}},include:{variants:true}});
  const v=p.variants[0];

@@ -1,3 +1,4 @@
+import {validateCommerceEmailOrigin} from '../commerce/email-origin.js';
 // Pure renderer: no network requests or credential access. All dynamic HTML is escaped.
 type Event='CONFIRMED'|'PACKING'|'SHIPPED'|'OUT_FOR_DELIVERY'|'DELIVERED'|'CANCELLED';
 type Item={name:string;size:string;color:string;quantity:number;unitPricePaise:number;imageUrl?:string};
@@ -20,7 +21,7 @@ function imageUrl(value:string|undefined,cloud:string|undefined){
 }
 export function renderOrderEmail(o:OrderEmailInput){
  const c=copy[o.event],ref=o.orderId.slice(0,8),cancelled=o.event==='CANCELLED',rank=stages.findIndex(s=>s===o.event);
- const base=new URL(o.origin);if(!['http:','https:'].includes(base.protocol)||base.username||base.password)throw Error('Invalid order link origin');
+ const base=validateCommerceEmailOrigin(o.origin);
  const link=base.origin+'/orders/'+encodeURIComponent(o.orderId);
  const payment=o.paymentMethod==='COD'?(cancelled?'Cash on Delivery — cancelled':o.event==='DELIVERED'?'Cash on Delivery — test collection confirmed':'Cash on Delivery — payable on delivery'):(cancelled?'Online payment order — cancelled':'Online test payment confirmed');
  const showTracking=['SHIPPED','OUT_FOR_DELIVERY','DELIVERED'].includes(o.event)&&!!o.trackingNumber;

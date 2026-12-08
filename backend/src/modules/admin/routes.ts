@@ -18,6 +18,81 @@ const audit=(tx:Prisma.TransactionClient,actorId:string,action:string,targetId:s
 const orderInclude={user:{select:{id:true,name:true,email:true}},items:true} as const;
 export function adminRoutes(gateway?:Gateway){
  const router=Router();router.use(requireUser,requireAdmin);
+
+ router.get('/notifications',wrap(async(req,res)=>{
+  const {page,status,channel}=z.object({
+   page:z.coerce.number().int().min(1).max(400).default(1),
+   status:z.enum([
+    'PENDING','SENDING','ACCEPTED','REVIEW','SKIPPED'
+   ]).optional(),
+   channel:z.enum(['EMAIL','WHATSAPP']).optional()
+  }).strict().parse(req.query);
+
+  const scope:Prisma.OrderNotificationWhereInput=
+   channel?{channel}:{};
+
+  const where:Prisma.OrderNotificationWhereInput={
+   ...scope,
+   ...(status?{status}:{})
+  };
+
+  const [rows,pending,sending,accepted,review,skipped]=await db.$transaction([
+   db.orderNotification.findMany({
+    where,
+    select:{
+     id:true,
+     orderId:true,
+     channel:true,
+     event:true,
+     status:true,
+     createdAt:true,
+     updatedAt:true
+    },
+    orderBy:[
+     {createdAt:'desc'},
+     {id:'asc'}
+    ],
+    skip:(page-1)*25,
+    take:26
+   }),
+   db.orderNotification.count({
+    where:{...scope,status:'PENDING'}
+   }),
+   db.orderNotification.count({
+    where:{...scope,status:'SENDING'}
+   }),
+   db.orderNotification.count({
+    where:{...scope,status:'ACCEPTED'}
+   }),
+   db.orderNotification.count({
+    where:{...scope,status:'REVIEW'}
+   }),
+   db.orderNotification.count({
+    where:{...scope,status:'SKIPPED'}
+   })
+  ],{
+   isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead
+  });
+
+  const summary={
+   PENDING:pending,
+   SENDING:sending,
+   ACCEPTED:accepted,
+   REVIEW:review,
+   SKIPPED:skipped
+  };
+
+  res.set('Cache-Control','no-store');
+
+  res.json({
+   testMode:true,
+   page,
+   pageSize:25,
+   summary,
+   items:rows.slice(0,25),
+   hasMore:rows.length>25
+  });
+ }));
  router.get('/overview',wrap(async(req,res)=>{
   const {days}=z.object({days:z.coerce.number().int().min(1).max(365).default(30)}).strict().parse(req.query),since=new Date(Date.now()-days*86400000);
   const [customers,products,variants,lowStock,orders,pending,paid,revenue,top,series,stock,openSupport,requestedReturns,approvedReturns,receivedReturns,recent,alerts]=await db.$transaction([
