@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import {configuredEmailSender,assertAcceptedRecipient} from '../../config/smtp.js';
 import {renderOrderEmail} from './email-template.js';
 import {isReturnEvent,renderReturnEmail,type ReturnEvent} from '../commerce/return-email.js';
 import {isRefundNoticeEvent,refundNoticeChannel,renderRefundEmail,type RefundNoticeEvent} from '../commerce/refund-email.js';
@@ -33,7 +33,7 @@ function verifiedTestAddress(owner:{email:string;emailVerifiedAt:Date|null},deli
 
 async function sendTestEmail(delivery:TestEmailDelivery,to:string,email:ReturnType<typeof renderRefundEmail>){
  const accepted=await delivery.send(to,email);
- if(accepted.length!==1||accepted[0].trim().toLowerCase()!==to)throw Error('Provider acceptance not confirmed');
+ assertAcceptedRecipient(to,accepted);
  return 'ACCEPTED' as const;
 }
 
@@ -116,18 +116,11 @@ export async function processOrderNotificationBatch(origin:string,options:Delive
 
 export function startOrderNotificationWorker(origin:string){
  if(process.env.NODE_ENV==='production')return;
- const {ORDER_EMAIL_TEST_RECIPIENT:testRecipient,SMTP_HOST,SMTP_USER,SMTP_PASS,SMTP_FROM}=process.env;
+ const {ORDER_EMAIL_TEST_RECIPIENT:testRecipient}=process.env;
  const options:DeliveryOptions={whatsapp:whatsappTestAvailable()&&!!process.env.WHATSAPP_TOKEN&&/^\d+$/.test(process.env.WHATSAPP_PHONE_NUMBER_ID||'')&&/^v\d+\.\d+$/.test(process.env.WHATSAPP_API_VERSION||'')};
- if(process.env.ORDER_EMAIL_TEST_ENABLED==='true'&&testRecipient&&SMTP_HOST&&SMTP_USER&&SMTP_PASS&&SMTP_FROM){
-  const port=Number(process.env.SMTP_PORT||587);
-  const transport=nodemailer.createTransport({
-   host:SMTP_HOST,port,secure:port===465,requireTLS:port!==465,connectionTimeout:10000,greetingTimeout:10000,socketTimeout:20000,
-   disableFileAccess:true,disableUrlAccess:true,auth:{user:SMTP_USER,pass:SMTP_PASS}
-  });
-  options.email={testRecipient,send:async(to,email)=>{
-   const result=await transport.sendMail({from:SMTP_FROM,to:{address:to,name:''},...email});
-   return result.accepted;
-  }};
+ if(process.env.ORDER_EMAIL_TEST_ENABLED==='true'&&testRecipient){
+  const send=configuredEmailSender();
+  if(send)options.email={testRecipient,send};
  }
  if(!options.email&&!options.whatsapp)return;
 
