@@ -29,7 +29,7 @@ export function adminRoutes(gateway?:Gateway){
   }).strict().parse(req.query);
 
   const scope:Prisma.OrderNotificationWhereInput=
-   channel?{channel}:{};
+   channel?{channel,deliveryMode:'TEST'}:{deliveryMode:'TEST'};
 
   const where:Prisma.OrderNotificationWhereInput={
    ...scope,

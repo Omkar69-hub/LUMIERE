@@ -1,3 +1,4 @@
+import {notificationTestEnvironmentAllowed} from '../../config/notification-policy.js';
 import {configuredEmailSender,assertAcceptedRecipient} from '../../config/smtp.js';
 import {renderOrderEmail} from './email-template.js';
 import {isReturnEvent,renderReturnEmail,type ReturnEvent} from '../commerce/return-email.js';
@@ -6,13 +7,13 @@ import {email as emailAddress} from '../auth/validation.js';
 import {db} from '../../config/database.js';
 import type {Prisma,OrderNotification} from '../../generated/prisma/client.js';
 type Event='CONFIRMED'|'PACKING'|'SHIPPED'|'OUT_FOR_DELIVERY'|'DELIVERED'|'CANCELLED';
-export const whatsappTestAvailable=()=>process.env.NODE_ENV!=='production'&&process.env.ORDER_WHATSAPP_TEST_ENABLED==='true'&&!!process.env.WHATSAPP_TEST_RECIPIENT;
+export const whatsappTestAvailable=()=>notificationTestEnvironmentAllowed()&&process.env.ORDER_WHATSAPP_TEST_ENABLED==='true'&&!!process.env.WHATSAPP_TEST_RECIPIENT;
 export async function queueOrderNotice(tx:Prisma.TransactionClient,orderId:string,event:Event){
  const o=await tx.order.findUniqueOrThrow({where:{id:orderId},select:{whatsappNumber:true}});
- await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL'},...(o.whatsappNumber?[{orderId,event,channel:'WHATSAPP' as const}]:[])],skipDuplicates:true});
+ await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL',deliveryMode:'TEST'},...(o.whatsappNumber?[{orderId,event,channel:'WHATSAPP' as const,deliveryMode:'TEST' as const}]:[])],skipDuplicates:true});
 }
 async function queueEmailNotice(tx:Prisma.TransactionClient,orderId:string,event:ReturnEvent|RefundNoticeEvent){
- await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL'}],skipDuplicates:true});
+ await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL',deliveryMode:'TEST'}],skipDuplicates:true});
 }
 export const queueReturnNotice=(tx:Prisma.TransactionClient,orderId:string,event:ReturnEvent)=>queueEmailNotice(tx,orderId,event);
 export const queueRefundNotice=(tx:Prisma.TransactionClient,orderId:string,event:RefundNoticeEvent)=>queueEmailNotice(tx,orderId,event);
@@ -21,7 +22,7 @@ type TestEmailDelivery={
  testRecipient:string;
  send:(to:string,email:ReturnType<typeof renderRefundEmail>)=>Promise<readonly string[]>;
 };
-type QueueItem=Pick<OrderNotification,'orderId'|'event'|'channel'>;
+type QueueItem=Pick<OrderNotification,'orderId'|'event'|'channel'|'deliveryMode'>;
 type DeliveryOptions={email?:TestEmailDelivery;whatsapp?:boolean};
 const ownerFields={email:true,name:true,emailVerifiedAt:true} as const;
 
@@ -38,6 +39,7 @@ async function sendTestEmail(delivery:TestEmailDelivery,to:string,email:ReturnTy
 }
 
 async function deliverNotification(origin:string,row:QueueItem,{email}:DeliveryOptions):Promise<'ACCEPTED'|'SKIPPED'>{
+ if(row.deliveryMode!=='TEST')return 'SKIPPED';
  if(isRefundNoticeEvent(row.event)){
   if(row.channel!=='EMAIL'||!email)return 'SKIPPED';
   const order=await db.order.findUniqueOrThrow({where:{id:row.orderId},select:{
@@ -92,7 +94,7 @@ async function deliverNotification(origin:string,row:QueueItem,{email}:DeliveryO
 }
 
 export async function processOrderNotificationBatch(origin:string,options:DeliveryOptions){
- if(process.env.NODE_ENV==='production')return;
+ if(!notificationTestEnvironmentAllowed())return;
  const channels:QueueItem['channel'][]=[];
  if(options.email)channels.push('EMAIL');
  if(options.whatsapp)channels.push('WHATSAPP');
@@ -100,12 +102,12 @@ export async function processOrderNotificationBatch(origin:string,options:Delive
 
  // An interrupted send may already have been accepted. Route it to review without resending.
  await db.orderNotification.updateMany({
-  where:{status:'SENDING',updatedAt:{lt:new Date(Date.now()-300000)},channel:{in:channels}},data:{status:'REVIEW'}
+  where:{deliveryMode:'TEST',status:'SENDING',updatedAt:{lt:new Date(Date.now()-300000)},channel:{in:channels}},data:{status:'REVIEW'}
  });
- const rows=await db.orderNotification.findMany({where:{status:'PENDING',channel:{in:channels}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:20});
+ const rows=await db.orderNotification.findMany({where:{deliveryMode:'TEST',status:'PENDING',channel:{in:channels}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:20});
  for(const row of rows){
-  const where={id:row.id,status:'SENDING' as const};
-  const claim=await db.orderNotification.updateMany({where:{id:row.id,status:'PENDING'},data:{status:'SENDING'}});
+  const where={id:row.id,deliveryMode:'TEST' as const,status:'SENDING' as const};
+  const claim=await db.orderNotification.updateMany({where:{id:row.id,deliveryMode:'TEST',status:'PENDING'},data:{status:'SENDING'}});
   if(!claim.count)continue;
   let status:'ACCEPTED'|'SKIPPED'|'REVIEW';
   try{status=await deliverNotification(origin,row,options);}
@@ -115,7 +117,7 @@ export async function processOrderNotificationBatch(origin:string,options:Delive
 }
 
 export function startOrderNotificationWorker(origin:string){
- if(process.env.NODE_ENV==='production')return;
+ if(!notificationTestEnvironmentAllowed())return;
  const {ORDER_EMAIL_TEST_RECIPIENT:testRecipient}=process.env;
  const options:DeliveryOptions={whatsapp:whatsappTestAvailable()&&!!process.env.WHATSAPP_TOKEN&&/^\d+$/.test(process.env.WHATSAPP_PHONE_NUMBER_ID||'')&&/^v\d+\.\d+$/.test(process.env.WHATSAPP_API_VERSION||'')};
  if(process.env.ORDER_EMAIL_TEST_ENABLED==='true'&&testRecipient){

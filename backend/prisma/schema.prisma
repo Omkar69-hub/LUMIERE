@@ -376,7 +376,12 @@ enum NotificationStatus {
   REVIEW
   SKIPPED
 }
+enum NotificationDeliveryMode {
+  TEST
+  LIVE
+}
 model OrderNotification {
+  deliveryMode NotificationDeliveryMode @default(TEST)
   id String @id @default(uuid())
   orderId String
   channel NotificationChannel
