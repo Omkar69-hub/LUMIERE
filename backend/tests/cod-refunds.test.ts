@@ -39,7 +39,31 @@ after(async()=>{
  await db.$disconnect();
 });
 
-test('manual COD refunds require MFA, a full inspection and defect approval; settlement is simulated and idempotent',async()=>{
+test('manual COD refunds require MFA, a full inspection and defect approval; settlement is simulated and idempotent',async t=>{
+
+ const originalNodeEnvironment=process.env.NODE_ENV;
+ const originalCodFlag=process.env.COD_TEST_ENABLED;
+ const originalMfaKey=process.env.ADMIN_MFA_ENCRYPTION_KEY;
+
+ t.after(()=>{
+  if(originalNodeEnvironment===undefined)
+   delete process.env.NODE_ENV;
+  else
+   process.env.NODE_ENV=originalNodeEnvironment;
+
+  if(originalCodFlag===undefined)
+   delete process.env.COD_TEST_ENABLED;
+  else
+   process.env.COD_TEST_ENABLED=originalCodFlag;
+
+  if(originalMfaKey===undefined)
+   delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+  else
+   process.env.ADMIN_MFA_ENCRYPTION_KEY=originalMfaKey;
+ });
+
+ process.env.NODE_ENV='test';
+
  process.env.COD_TEST_ENABLED='true';
  process.env.ADMIN_MFA_ENCRYPTION_KEY='cd'.repeat(32);
  const secret=decodeSecret('JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'),passwordHash=await hashPassword(password);

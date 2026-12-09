@@ -1,3 +1,4 @@
+import {codTestEnabled as codEnabled} from '../../config/payment-policy.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/database.js';
@@ -13,7 +14,7 @@ const uuid=z.string().uuid();
 const orderInclude={items:true} as const;
 const publicOrder=(o:Prisma.OrderGetPayload<{include:typeof orderInclude}>)=>({id:o.id,whatsappOptedIn:!!o.whatsappNumber,paymentMethod:o.paymentMethod,status:o.status,gatewayState:o.gatewayState,fulfillment:o.fulfillment,trackingNumber:o.trackingNumber,carrier:o.carrier,subtotalPaise:o.subtotalPaise,shippingPaise:o.shippingPaise,discountPaise:o.discountPaise,couponCode:o.couponCode,totalPaise:o.totalPaise,address:o.addressSnapshot,items:o.items,createdAt:o.createdAt,paidAt:o.paidAt});
 const verified=(res:{locals:Record<string,any>})=>{if(!res.locals.user.emailVerifiedAt)throw new HttpError(403,'Verify your email before checkout.');};
-const codEnabled=()=>process.env.NODE_ENV!=='production'&&process.env.COD_TEST_ENABLED==='true';
+
 import {shippingTestEnabled,testShipping,TEST_FREE_SHIPPING_PAISE} from './shipping.js';
 export async function confirmPayment(payment:GatewayPayment,eventId?:string){
  if(payment.status!=='captured')return false;

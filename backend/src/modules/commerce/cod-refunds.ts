@@ -1,3 +1,4 @@
+import {codTestEnabled as simulationEnabled} from '../../config/payment-policy.js';
 import {randomUUID} from 'node:crypto';
 import {Router} from 'express';
 import {z} from 'zod';
@@ -23,7 +24,7 @@ const settleBody=z.object({
 }).strict();
 
 const actors={approvedBy:{select:{name:true}},settledBy:{select:{name:true}}} satisfies Prisma.RefundInclude;
-const simulationEnabled=()=>process.env.NODE_ENV!=='production'&&process.env.COD_TEST_ENABLED==='true';
+
 
 function requireSimulation(){
  if(!simulationEnabled())throw new HttpError(503,'Simulated COD refunds are disabled.');

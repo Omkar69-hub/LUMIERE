@@ -1,3 +1,4 @@
+import {paymentTestEnvironmentAllowed} from '../../config/payment-policy.js';
 import { createHmac,timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { HttpError } from '../../middleware/http.js';
@@ -19,10 +20,17 @@ export function signatureMatches(secret:string,data:string|Buffer,signature:stri
 const orderSchema=z.object({id:z.string().regex(/^order_[A-Za-z0-9]+$/),amount:z.number().int(),currency:z.string()});
 const refundSchema=z.object({id:z.string().regex(/^rfnd_[A-Za-z0-9]+$/),payment_id:z.string(),amount:z.number().int(),currency:z.string(),status:z.enum(['pending','processed','failed']),receipt:z.string().nullable()});
 const paymentSchema=z.object({id:z.string().regex(/^pay_[A-Za-z0-9]+$/),order_id:z.string(),amount:z.number().int(),currency:z.string(),status:z.string()});
-export function configuredGateway():Gateway|undefined{
- const {RAZORPAY_KEY_ID:keyId,RAZORPAY_KEY_SECRET:secret,RAZORPAY_WEBHOOK_SECRET:webhook}=process.env;
+export function configuredGateway(env:NodeJS.ProcessEnv=process.env):Gateway|undefined{
+ const {RAZORPAY_KEY_ID:keyId,RAZORPAY_KEY_SECRET:secret,RAZORPAY_WEBHOOK_SECRET:webhook}=env;
  if(!keyId&&!secret&&!webhook)return;
- if(!keyId?.startsWith('rzp_test_')||!secret||!webhook)throw new Error('Only complete Razorpay test-mode configuration is supported.');
+
+ if(!paymentTestEnvironmentAllowed(env)){
+  throw new Error('Test payment configuration requires development or test environment.');
+ }
+
+ if(!keyId||!/^rzp_test_[A-Za-z0-9]+$/.test(keyId)||!secret?.trim()||!webhook?.trim()){
+  throw new Error('Only complete Razorpay test-mode configuration is supported.');
+ }
  async function call(path:string,body?:unknown){
   const response=await fetch('https://api.razorpay.com/v1'+path,{method:body?'POST':'GET',headers:{Authorization:'Basic '+Buffer.from(keyId+':'+secret).toString('base64'),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12000)});
   if(!response.ok)throw new HttpError(502,'Payment provider unavailable. Check order status before retrying.');

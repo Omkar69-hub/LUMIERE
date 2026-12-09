@@ -18,6 +18,30 @@ const post=(path:string,body:unknown)=>a.post(path).set('Origin',origin).send(bo
 after(async()=>{const user=await db.user.findUnique({where:{email}});if(user){await db.orderItem.deleteMany({where:{order:{userId:user.id}}});await db.order.deleteMany({where:{userId:user.id}});await db.user.delete({where:{id:user.id}});}await db.paymentEvent.deleteMany({where:{id:tag}});await db.product.deleteMany({where:{slug:tag}});await db.category.deleteMany({where:{slug:tag}});await db.brand.deleteMany({where:{slug:tag}});await db.$disconnect();});
 test('checkout reservation, idempotency, cancellation and captured payment',async t=>{
 
+ const originalNodeEnvironment=process.env.NODE_ENV;
+ const originalCodFlag=process.env.COD_TEST_ENABLED;
+ const originalMfaKey=process.env.ADMIN_MFA_ENCRYPTION_KEY;
+
+ t.after(()=>{
+  if(originalNodeEnvironment===undefined)
+   delete process.env.NODE_ENV;
+  else
+   process.env.NODE_ENV=originalNodeEnvironment;
+
+  if(originalCodFlag===undefined)
+   delete process.env.COD_TEST_ENABLED;
+  else
+   process.env.COD_TEST_ENABLED=originalCodFlag;
+
+  if(originalMfaKey===undefined)
+   delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+  else
+   process.env.ADMIN_MFA_ENCRYPTION_KEY=originalMfaKey;
+ });
+
+ process.env.NODE_ENV='test';
+
+
  const originalShippingFlag=process.env.SHIPPING_TEST_ENABLED;
  process.env.SHIPPING_TEST_ENABLED='false';
 

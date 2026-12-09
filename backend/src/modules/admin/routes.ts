@@ -1,3 +1,4 @@
+import {codTestEnabled} from '../../config/payment-policy.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/database.js';
@@ -175,7 +176,7 @@ export function adminRoutes(gateway?:Gateway){
    const order=await tx.order.findUnique({where:{id}});
    const cod=order?.paymentMethod==='COD';
    if(!order||order.fulfillment!==prior[v.status]||!(cod?order.status==='PENDING_PAYMENT':order.status==='PAID'))throw new HttpError(409,'Order cannot advance this fulfillment step.');
-   if(cod&&(process.env.NODE_ENV==='production'||process.env.COD_TEST_ENABLED!=='true'))throw new HttpError(503,'Test COD is disabled.');
+   if(cod&&!codTestEnabled())throw new HttpError(503,'Test COD is disabled.');
    const collect=cod&&v.status==='DELIVERED';
    if(collect!==!!v.cashCollected)throw new HttpError(400,'Confirm test cash collection only when delivering a COD order.');
    await tx.order.update({where:{id},data:{fulfillment:v.status,...(v.status==='SHIPPED'?{carrier:v.carrier,trackingNumber:v.trackingNumber}:{}),...(collect?{status:'PAID',paidAt:new Date()}: {})}});
