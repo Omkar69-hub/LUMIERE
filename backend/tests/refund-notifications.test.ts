@@ -47,7 +47,7 @@ test('all six refund emails label test status, amount, order reference and next 
  }
 });
 
-test('refund queue sends once to the verified owner and quarantines uncertain sends without changing the refund',async()=>{
+test('refund queue sends once to the verified owner and quarantines uncertain sends without changing the refund',async t=>{
  const [owner,other,unverified,admin]=await Promise.all(emails.map((email,index)=>db.user.create({
   data:{email,name:'Refund fixture '+index,mobile:'9999999999',passwordHash:'fixture',termsAcceptedAt:new Date(),
    role:index===3?'ADMIN':'CUSTOMER',emailVerifiedAt:index===2?null:new Date()}
@@ -114,15 +114,26 @@ test('refund queue sends once to the verified owner and quarantines uncertain se
  };
  const batch=()=>processOrderNotificationBatch(origin,{email:{testRecipient:owner.email.toUpperCase(),send}});
  const initialEnvironment=process.env.NODE_ENV;
- process.env.NODE_ENV='production';
- try{
-  await batch();
-  assert.equal(sent.length,0);
-  assert.equal(await db.orderNotification.count({where:{orderId:cod.id,status:'PENDING'}}),2);
- }finally{
+
+ t.after(()=>{
   if(initialEnvironment===undefined)delete process.env.NODE_ENV;
   else process.env.NODE_ENV=initialEnvironment;
+ });
+
+ // Unsafe environments must not process test notifications.
+ for(const mode of ['production','prodution','staging',undefined]){
+  if(mode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=mode;
+
+  await batch();
+  assert.equal(sent.length,0);
+  assert.equal(await db.orderNotification.count({
+   where:{orderId:cod.id,status:'PENDING'}
+  }),2);
  }
+
+ // Positive delivery tests require an explicit approved environment.
+ process.env.NODE_ENV='test';
 
  await Promise.all([batch(),batch()]);
  await batch();
