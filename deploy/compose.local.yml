@@ -30,6 +30,7 @@ services:
       ADMIN_MFA_ENCRYPTION_KEY: ${LUMIERE_STAGING_MFA_KEY:?Missing staging MFA key}
       COD_TEST_ENABLED: "false"
       SHIPPING_TEST_ENABLED: "false"
+      AUTH_EMAIL_PRODUCTION_ENABLED: "false"
       ORDER_EMAIL_TEST_ENABLED: "false"
       ORDER_WHATSAPP_TEST_ENABLED: "false"
     depends_on:
