@@ -34,12 +34,12 @@ async function loadOrder(tx:Prisma.TransactionClient,orderId:string){
  const order=await tx.order.findUnique({
   where:{id:orderId},
   select:{
-   id:true,paymentMethod:true,status:true,paidAt:true,subtotalPaise:true,shippingPaise:true,discountPaise:true,totalPaise:true,
+   id:true,transactionMode:true,paymentMethod:true,status:true,paidAt:true,subtotalPaise:true,shippingPaise:true,discountPaise:true,totalPaise:true,
    returnRequest:{select:{status:true}},items:{select:{id:true,quantity:true}},
    refund:{include:actors}
   }
  });
- if(!order||order.paymentMethod!=='COD')throw new HttpError(404,'COD order not found.');
+ if(!order||order.transactionMode!=='TEST'||order.paymentMethod!=='COD')throw new HttpError(404,'COD order not found.');
  return order;
 }
 

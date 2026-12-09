@@ -21,7 +21,7 @@ test('admin authorization, customer suspension and safe fulfillment',async()=>{
  for(const route of ['/overview','/customers','/orders','/events','/catalog/categories'])await customer.get('/api/admin'+route).expect(403);
  await login(admin,a.email).expect(200);
  for(const route of ['/users/me/overview','/users/me/returns','/orders','/addresses','/cart','/wishlist','/support'])await admin.get('/api'+route).expect(403);
- const overview=(await admin.get('/api/admin/overview').expect(200)).body;assert.equal(overview.testMode,true);assert.equal(typeof overview.revenuePaise,'number');assert.equal(typeof overview.availableStock,'number');assert.equal(typeof overview.openSupport,'number');assert.ok(Array.isArray(overview.recent));assert.ok(Array.isArray(overview.alerts));
+ const overview=(await admin.get('/api/admin/overview').expect(200)).body;assert.equal(overview.testMode,true);assert.equal(overview.transactionMode,'TEST');assert.equal(typeof overview.revenuePaise,'number');assert.equal(typeof overview.availableStock,'number');assert.equal(typeof overview.openSupport,'number');assert.ok(Array.isArray(overview.recent));assert.ok(Array.isArray(overview.alerts));
  const list=(await admin.get('/api/admin/customers').query({q:tag}).expect(200)).body;assert.equal(list.items.length,2);assert.equal(list.items[0].passwordHash,undefined);
  await patch('/api/admin/customers/'+a.id+'/status',{suspended:true}).expect(404);
  await admin.patch('/api/admin/customers/'+c.id+'/status').send({suspended:true}).expect(403);
@@ -52,6 +52,26 @@ test('admin authorization, customer suspension and safe fulfillment',async()=>{
  await patch('/api/admin/orders/'+o.id+'/fulfillment',{status:'PACKING'}).expect(409);
  await patch('/api/admin/orders/'+o.id+'/fulfillment',{status:'PAID'}).expect(400);
  await db.order.update({where:{id:o.id},data:{status:'PAID',paidAt:new Date()}});
+
+ const paidOverview=(await admin.get('/api/admin/overview').expect(200)).body;
+
+ assert.equal(paidOverview.transactionMode,'TEST');
+ assert.equal(paidOverview.orders,overview.orders+1);
+ assert.equal(paidOverview.paid,overview.paid+1);
+ assert.equal(paidOverview.pending,overview.pending);
+ assert.equal(paidOverview.revenuePaise,overview.revenuePaise+1000);
+
+ const seriesTotal=(rows:{revenuePaise:number}[])=>
+  rows.reduce((total,row)=>total+row.revenuePaise,0);
+
+ assert.equal(
+  seriesTotal(paidOverview.series),
+  seriesTotal(overview.series)+1000
+ );
+
+ assert.ok(paidOverview.recent.some(
+  (row:{id:string})=>row.id===o.id
+ ));
  await patch('/api/admin/orders/'+o.id+'/fulfillment',{status:'SHIPPED',carrier:'Test',trackingNumber:'123'}).expect(409);
  await patch('/api/admin/orders/'+o.id+'/fulfillment',{status:'PACKING'}).expect(200);
  await patch('/api/admin/orders/'+o.id+'/fulfillment',{status:'SHIPPED'}).expect(400);

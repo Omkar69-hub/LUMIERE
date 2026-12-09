@@ -172,7 +172,13 @@ enum GatewayState {
   READY
   REVIEW
 }
+enum TransactionMode {
+  TEST
+  LIVE
+}
+
 model Order {
+  transactionMode TransactionMode @default(TEST)
   id String @id @default(uuid())
   userId String
   requestKey String

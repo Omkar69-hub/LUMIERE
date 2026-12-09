@@ -9,10 +9,11 @@ import type {Prisma,OrderNotification} from '../../generated/prisma/client.js';
 type Event='CONFIRMED'|'PACKING'|'SHIPPED'|'OUT_FOR_DELIVERY'|'DELIVERED'|'CANCELLED';
 export const whatsappTestAvailable=()=>notificationTestEnvironmentAllowed()&&process.env.ORDER_WHATSAPP_TEST_ENABLED==='true'&&!!process.env.WHATSAPP_TEST_RECIPIENT;
 export async function queueOrderNotice(tx:Prisma.TransactionClient,orderId:string,event:Event){
- const o=await tx.order.findUniqueOrThrow({where:{id:orderId},select:{whatsappNumber:true}});
+ const o=await tx.order.findUniqueOrThrow({where:{id:orderId,transactionMode:'TEST'},select:{whatsappNumber:true}});
  await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL',deliveryMode:'TEST'},...(o.whatsappNumber?[{orderId,event,channel:'WHATSAPP' as const,deliveryMode:'TEST' as const}]:[])],skipDuplicates:true});
 }
 async function queueEmailNotice(tx:Prisma.TransactionClient,orderId:string,event:ReturnEvent|RefundNoticeEvent){
+ await tx.order.findUniqueOrThrow({where:{id:orderId,transactionMode:'TEST'},select:{id:true}});
  await tx.orderNotification.createMany({data:[{orderId,event,channel:'EMAIL',deliveryMode:'TEST'}],skipDuplicates:true});
 }
 export const queueReturnNotice=(tx:Prisma.TransactionClient,orderId:string,event:ReturnEvent)=>queueEmailNotice(tx,orderId,event);
@@ -43,18 +44,19 @@ async function deliverNotification(origin:string,row:QueueItem,{email}:DeliveryO
  if(isRefundNoticeEvent(row.event)){
   if(row.channel!=='EMAIL'||!email)return 'SKIPPED';
   const order=await db.order.findUniqueOrThrow({where:{id:row.orderId},select:{
-   id:true,user:{select:ownerFields},paymentMethod:true,refund:{select:{channel:true,amountPaise:true}}
+   id:true,transactionMode:true,user:{select:ownerFields},paymentMethod:true,refund:{select:{channel:true,amountPaise:true}}
   }});
   const to=verifiedTestAddress(order.user,email);
   const channel=refundNoticeChannel(row.event);
   const method=channel==='COD_MANUAL'?'COD':'ONLINE';
-  if(!to||!order.refund||order.refund.channel!==channel||order.paymentMethod!==method)return 'SKIPPED';
+  if(order.transactionMode!=='TEST'||!to||!order.refund||order.refund.channel!==channel||order.paymentMethod!==method)return 'SKIPPED';
   return sendTestEmail(email,to,renderRefundEmail(row.event,order.id,order.user.name,origin,order.refund.amountPaise));
  }
 
  const order=await db.order.findUniqueOrThrow({where:{id:row.orderId},include:{
   user:{select:ownerFields},items:{include:{variant:{include:{product:{include:{images:{orderBy:{position:'asc'},take:1}}}}}}}
  }});
+ if(order.transactionMode!=='TEST')return 'SKIPPED';
  if(row.channel==='EMAIL'){
   if(!email)return 'SKIPPED';
   const to=verifiedTestAddress(order.user,email);

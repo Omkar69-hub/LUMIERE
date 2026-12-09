@@ -37,7 +37,7 @@ export function refundRoutes(gateway?:Gateway){
   const claim=await db.$transaction(async tx=>{
    await tx.$queryRaw `SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
    const order=await tx.order.findUnique({where:{id:orderId},include:{returnRequest:true,refund:true}});
-   if(!order||order.paymentMethod!=='ONLINE'||order.status!=='PAID'||order.returnRequest?.status!=='RECEIVED'||!order.providerPaymentId)throw new HttpError(409,'Only a received return with a confirmed payment can be refunded.');
+   if(!order||order.transactionMode!=='TEST'||order.paymentMethod!=='ONLINE'||order.status!=='PAID'||order.returnRequest?.status!=='RECEIVED'||!order.providerPaymentId)throw new HttpError(409,'Only a received return with a confirmed payment can be refunded.');
    if(order.refund)throw new HttpError(409,'Refund already recorded. Reconcile instead of retrying.');
    const refund=await tx.refund.create({data:{orderId,amountPaise:order.totalPaise}});
    await tx.adminEvent.create({data:{actorId,action:'REFUND_CREATE',targetId:orderId}});
@@ -62,7 +62,7 @@ export function refundRoutes(gateway?:Gateway){
  router.post('/:orderId/reconcile',wrap(async(req,res)=>{
   if(!gateway?.fetchRefund)throw new HttpError(503,'Test refund provider is not configured.');
   const orderId=uuid.parse(req.params.orderId),{refundId}=z.object({refundId:providerId}).strict().parse(req.body);
-  const row=await db.refund.findUnique({where:{orderId,channel:'RAZORPAY'},include:{order:true}});if(!row?.order.providerPaymentId||row.order.paymentMethod!=='ONLINE')throw new HttpError(404,'Refund request not found.');
+  const row=await db.refund.findUnique({where:{orderId,channel:'RAZORPAY'},include:{order:true}});if(!row?.order.providerPaymentId||row.order.transactionMode!=='TEST'||row.order.paymentMethod!=='ONLINE')throw new HttpError(404,'Refund request not found.');
   if(row.providerRefundId&&row.providerRefundId!==refundId)throw new HttpError(409,'Refund reference conflict.');
   const p=await gateway.fetchRefund(row.order.providerPaymentId,refundId);
   if(p.id!==refundId)throw new HttpError(409,'Refund reference mismatch.');

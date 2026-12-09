@@ -66,8 +66,10 @@ test('checkout reservation, idempotency, cancellation and captured payment',asyn
  await db.user.update({where:{id:u.id},data:{emailVerifiedAt:new Date()}});
  await post('/api/orders',{...body,expectedTotalPaise:1}).expect(409);
  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:v.id}})).stock,3);
+ await post('/api/orders',{...body,transactionMode:'LIVE'}).expect(400);
  const order=(await post('/api/orders',body).expect(201)).body;
  assert.equal(order.totalPaise,200000);
+ assert.equal(order.transactionMode,'TEST');
  assert.equal((await post('/api/orders',body).expect(201)).body.id,order.id);
  assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:v.id}})).stock,1);
  await request(app).get('/api/orders/'+order.id).expect(401);
@@ -119,7 +121,8 @@ test('checkout reservation, idempotency, cancellation and captured payment',asyn
   const pricedBody={...codBody,expectedTotalPaise:shippingQuote.totalPaise};
   const co=(await codPost('/api/orders',pricedBody).expect(201)).body;
   assert.equal(co.shippingPaise,4900);assert.equal(co.address.shippingEstimate.zone,'A');
-  assert.equal(co.paymentMethod,'COD');assert.equal(co.status,'PENDING_PAYMENT');
+  assert.equal(co.transactionMode,'TEST');
+   assert.equal(co.paymentMethod,'COD');assert.equal(co.status,'PENDING_PAYMENT');
   assert.equal((await codPost('/api/orders',pricedBody).expect(201)).body.id,co.id);
   assert.equal((await db.productVariant.findUniqueOrThrow({where:{id:v.id}})).stock,0);
   await post('/api/orders/'+co.id+'/payment',{}).expect(404);
