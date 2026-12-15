@@ -1,5 +1,6 @@
 import {codTestEnabled as codEnabled} from '../../config/payment-policy.js';
 import { Router } from 'express';
+import {createHash} from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../../config/database.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -16,7 +17,7 @@ const publicOrder=(o:Prisma.OrderGetPayload<{include:typeof orderInclude}>)=>({i
 const verified=(res:{locals:Record<string,any>})=>{if(!res.locals.user.emailVerifiedAt)throw new HttpError(403,'Verify your email before checkout.');};
 
 import {shippingTestEnabled,testShipping,TEST_FREE_SHIPPING_PAISE} from './shipping.js';
-export async function confirmPayment(payment:GatewayPayment,eventId?:string){
+export async function confirmPayment(payment:GatewayPayment,event?:{id:string;bodySha256:string}){
  if(payment.status!=='captured')return false;
  return db.$transaction(async tx=>{
   const order=await tx.order.findUnique({where:{providerOrderId:payment.order_id}});
@@ -28,7 +29,53 @@ export async function confirmPayment(payment:GatewayPayment,eventId?:string){
   if(latest.paymentMethod!=='ONLINE'||latest.providerOrderId!==payment.order_id||!isSupportedOrderAmount(latest.totalPaise)||payment.amount!==latest.totalPaise||payment.currency!=='INR')throw new HttpError(409,'Payment details changed or do not match.');
   if(latest.status==='PAID'&&latest.providerPaymentId!==payment.id)throw new HttpError(409,'Payment conflict requires review.');
   if(latest.status==='CANCELLED')throw new HttpError(409,'Cancelled order requires payment review.');
-  if(eventId){const added=await tx.paymentEvent.createMany({data:[{id:eventId}],skipDuplicates:true});if(!added.count)return true;}
+  if(event){
+   const identity={
+    orderId:latest.id,
+    providerOrderId:payment.order_id,
+    providerPaymentId:payment.id,
+    amountPaise:payment.amount,
+    currency:payment.currency,
+    transactionMode:'TEST' as const,
+    bodySha256:event.bodySha256
+   };
+
+   const added=await tx.paymentEvent.createMany({
+    data:[{id:event.id,...identity}],
+    skipDuplicates:true
+   });
+
+   if(!added.count){
+    const matches=await tx.paymentEvent.findMany({
+     where:{
+      OR:[
+       {id:event.id},
+       {bodySha256:event.bodySha256}
+      ]
+     }
+    });
+
+    const previous=matches[0];
+
+    if(
+     matches.length!==1||
+     !previous||
+     previous.orderId!==identity.orderId||
+     previous.providerOrderId!==identity.providerOrderId||
+     previous.providerPaymentId!==identity.providerPaymentId||
+     previous.amountPaise!==identity.amountPaise||
+     previous.currency!==identity.currency||
+     previous.transactionMode!==identity.transactionMode||
+     previous.bodySha256!==identity.bodySha256||
+     latest.status!=='PAID'||
+     latest.providerPaymentId!==payment.id
+    ){
+     throw new HttpError(409,'Payment event identity conflict requires review.');
+    }
+
+    return true;
+   }
+  }
   if(latest.status!=='PAID'){await tx.order.update({where:{id:order.id},data:{status:'PAID',providerPaymentId:payment.id,paidAt:new Date()}});await queueOrderNotice(tx,order.id,'CONFIRMED');}
   return true;
  });
@@ -130,17 +177,103 @@ export function orderRoutes(gateway?:Gateway){
  }));
  return router;
 }
+function singleWebhookHeader(
+ rawHeaders:string[],
+ name:string
+):string {
+ const values:string[]=[];
+
+ for(let i=0;i<rawHeaders.length;i+=2){
+  if(rawHeaders[i].toLowerCase()===name){
+   values.push(rawHeaders[i+1]);
+  }
+ }
+
+ if(values.length!==1){
+  throw new HttpError(400,'Missing or duplicate webhook header.');
+ }
+
+ return values[0];
+}
+
 export function webhookRoute(gateway?:Gateway){
  return wrap(async(req,res)=>{
-  if(!gateway)throw new HttpError(503,'Payments unavailable.');
-  const sig=req.get('x-razorpay-signature')||'',eventId=req.get('x-razorpay-event-id')||'';
-  if(!Buffer.isBuffer(req.body)||!gateway.verifyWebhook(req.body,sig))throw new HttpError(400,'Invalid webhook signature.');
-  if(!eventId||eventId.length>200)throw new HttpError(400,'Missing event identifier.');
-  const event=z.object({event:z.string(),payload:z.unknown()}).parse(JSON.parse(req.body.toString('utf8')));
-  if(event.event!=='payment.captured'){res.status(200).json({received:true});return;}
-  const data=z.object({payment:z.object({entity:z.object({id:z.string().regex(/^pay_[A-Za-z0-9]+$/)})})}).parse(event.payload);
-  const payment=await gateway.fetchPayment(data.payment.entity.id);
-  if(payment.id!==data.payment.entity.id||payment.status!=='captured')throw new HttpError(409,'Payment not confirmed.');
-  await confirmPayment(payment,eventId);res.json({received:true});
+  if(!gateway){
+   throw new HttpError(503,'Payments unavailable.');
+  }
+
+  if(!req.is('application/json')){
+   throw new HttpError(415,'Unsupported webhook content type.');
+  }
+
+  if(!Buffer.isBuffer(req.body)||!req.body.length){
+   throw new HttpError(400,'Invalid webhook body.');
+  }
+
+  const sig=singleWebhookHeader(
+   req.rawHeaders,'x-razorpay-signature'
+  );
+
+  const eventId=singleWebhookHeader(
+   req.rawHeaders,'x-razorpay-event-id'
+  );
+
+  if(!/^[a-f0-9]{64}$/i.test(sig)){
+   throw new HttpError(400,'Invalid webhook signature.');
+  }
+
+  if(!/^[A-Za-z0-9_-]{1,200}$/.test(eventId)){
+   throw new HttpError(400,'Invalid event identifier.');
+  }
+
+  if(!gateway.verifyWebhook(req.body,sig)){
+   throw new HttpError(400,'Invalid webhook signature.');
+  }
+
+  let parsed:unknown;
+
+  try{
+   const text=new TextDecoder(
+    'utf-8',
+    {fatal:true,ignoreBOM:true}
+   ).decode(req.body);
+
+   parsed=JSON.parse(text);
+  }catch{
+   throw new HttpError(400,'Invalid webhook JSON.');
+  }
+
+  const event=z.object({
+   event:z.string().min(1).max(100),
+   payload:z.record(z.string(),z.unknown())
+  }).parse(parsed);
+
+  if(event.event!=='payment.captured'){
+   res.status(200).json({received:true});
+   return;
+  }
+
+  const data=z.object({
+   payment:z.object({
+    entity:z.object({
+     id:z.string().regex(/^pay_[A-Za-z0-9]+$/)
+    })
+   })
+  }).parse(event.payload);
+
+  const payment=await gateway.fetchPayment(
+   data.payment.entity.id
+  );
+
+  if(
+   payment.id!==data.payment.entity.id||
+   payment.status!=='captured'
+  ){
+   throw new HttpError(409,'Payment not confirmed.');
+  }
+
+  await confirmPayment(payment,{id:eventId,bodySha256:createHash('sha256').update(req.body).digest('hex')});
+
+  res.json({received:true});
  });
 }

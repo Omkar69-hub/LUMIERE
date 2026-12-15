@@ -178,6 +178,7 @@ enum TransactionMode {
 }
 
 model Order {
+ paymentEvents PaymentEvent[]
   transactionMode TransactionMode @default(TEST)
   id String @id @default(uuid())
   userId String
@@ -224,8 +225,18 @@ model OrderItem {
   @@index([variantId])
 }
 model PaymentEvent {
-  id String @id
-  createdAt DateTime @default(now())
+ id String @id
+ orderId String
+ providerOrderId String
+ providerPaymentId String
+ amountPaise Int
+ currency String
+ transactionMode TransactionMode
+ bodySha256 String @unique
+ createdAt DateTime @default(now())
+ order Order @relation(fields:[orderId],references:[id],onDelete:Restrict)
+
+ @@index([orderId])
 }
 
 enum FulfillmentStatus {

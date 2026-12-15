@@ -15,7 +15,7 @@ let created=0,payment:GatewayPayment={id:'pay_fixture',order_id:'order_fixture',
 const gateway:Gateway={keyId:'rzp_test_fixture',createOrder:async amount=>{created++;return {id:'order_fixture',amount,currency:'INR'};},fetchPayment:async()=>payment,verifyCheckout:(o,p,s)=>signatureMatches(secret,o+'|'+p,s),verifyWebhook:(raw,s)=>signatureMatches(secret,raw,s)};
 const app=createApp(origin,undefined,gateway),a=request.agent(app);
 const post=(path:string,body:unknown)=>a.post(path).set('Origin',origin).send(body);
-after(async()=>{const user=await db.user.findUnique({where:{email}});if(user){await db.orderItem.deleteMany({where:{order:{userId:user.id}}});await db.order.deleteMany({where:{userId:user.id}});await db.user.delete({where:{id:user.id}});}await db.paymentEvent.deleteMany({where:{id:tag}});await db.product.deleteMany({where:{slug:tag}});await db.category.deleteMany({where:{slug:tag}});await db.brand.deleteMany({where:{slug:tag}});await db.$disconnect();});
+after(async()=>{await db.paymentEvent.deleteMany({where:{id:tag}});const user=await db.user.findUnique({where:{email}});if(user){await db.orderItem.deleteMany({where:{order:{userId:user.id}}});await db.order.deleteMany({where:{userId:user.id}});await db.user.delete({where:{id:user.id}});}await db.product.deleteMany({where:{slug:tag}});await db.category.deleteMany({where:{slug:tag}});await db.brand.deleteMany({where:{slug:tag}});await db.$disconnect();});
 test('checkout reservation, idempotency, cancellation and captured payment',async t=>{
 
  const originalNodeEnvironment=process.env.NODE_ENV;
