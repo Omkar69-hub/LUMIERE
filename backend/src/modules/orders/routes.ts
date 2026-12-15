@@ -6,7 +6,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { wrap,HttpError } from '../../middleware/http.js';
 import {couponCode,calculateDiscount} from '../commerce/coupons.js';
 import { requireUser,requireCustomer } from '../auth/session.js';
-import type { Gateway,GatewayPayment } from '../payments/gateway.js';
+import {isSupportedOrderAmount,type Gateway,type GatewayPayment} from '../payments/gateway.js';
 import {queueOrderNotice,whatsappTestAvailable} from './notifications.js';
 import {sendOrderDocument} from './documents.js';
 import {recordStock,lockStock,moveStock} from '../inventory/ledger.js';
@@ -21,10 +21,11 @@ export async function confirmPayment(payment:GatewayPayment,eventId?:string){
  return db.$transaction(async tx=>{
   const order=await tx.order.findUnique({where:{providerOrderId:payment.order_id}});
   if(!order||order.transactionMode!=='TEST'||order.paymentMethod!=='ONLINE')throw new HttpError(409,'Payment order not linked yet.');
-  if(payment.amount!==order.totalPaise||payment.currency!=='INR')throw new HttpError(409,'Payment amount or currency mismatch.');
+  if(!isSupportedOrderAmount(order.totalPaise)||payment.amount!==order.totalPaise||payment.currency!=='INR')throw new HttpError(409,'Payment amount or currency mismatch.');
   await tx.$queryRaw `SELECT "id" FROM "Order" WHERE "id" = ${order.id} FOR UPDATE`;
   const latest=await tx.order.findUniqueOrThrow({where:{id:order.id}});
   if(latest.transactionMode!=='TEST')throw new HttpError(409,'Only test transactions are supported.');
+  if(latest.paymentMethod!=='ONLINE'||latest.providerOrderId!==payment.order_id||!isSupportedOrderAmount(latest.totalPaise)||payment.amount!==latest.totalPaise||payment.currency!=='INR')throw new HttpError(409,'Payment details changed or do not match.');
   if(latest.status==='PAID'&&latest.providerPaymentId!==payment.id)throw new HttpError(409,'Payment conflict requires review.');
   if(latest.status==='CANCELLED')throw new HttpError(409,'Cancelled order requires payment review.');
   if(eventId){const added=await tx.paymentEvent.createMany({data:[{id:eventId}],skipDuplicates:true});if(!added.count)return true;}
@@ -83,7 +84,7 @@ export function orderRoutes(gateway?:Gateway){
    }
    const discount=await calculateDiscount(tx,subtotal,coupon,true);
    const delivery=shippingTestEnabled()?testShipping(address.postalCode,address.country,subtotal):{shippingPaise:0,estimate:null};
-   const total=subtotal+delivery.shippingPaise-discount.discountPaise;if(total!==expectedTotalPaise||total<100||total>2000000000)throw new HttpError(409,'Price changed or total outside supported range.');
+   const total=subtotal+delivery.shippingPaise-discount.discountPaise;if(total!==expectedTotalPaise||!isSupportedOrderAmount(total))throw new HttpError(409,'Price changed or total outside supported range.');
    const {recipient,line1,city,state,postalCode,country}=address;
    const result=await tx.order.create({data:{userId,requestKey,transactionMode:'TEST',paymentMethod,whatsappNumber,addressSnapshot:{recipient,line1,city,state,postalCode,country,...(delivery.estimate?{shippingEstimate:delivery.estimate}:{})},subtotalPaise:subtotal,shippingPaise:delivery.shippingPaise,...discount,totalPaise:total,items:{create:items}},include:orderInclude});
    for(const balance of balances)await recordStock(tx,balance,-balance.quantity,0,{kind:'ORDER_RESERVED',reason:'Order reserved available units',orderId:result.id});
@@ -106,13 +107,14 @@ export function orderRoutes(gateway?:Gateway){
   verified(res);if(!gateway)throw new HttpError(503,'Test payments are not configured.');
   const id=uuid.parse(req.params.id),userId:string=res.locals.user.id;
   const o=await db.order.findFirst({where:{id,userId,transactionMode:'TEST',status:'PENDING_PAYMENT',paymentMethod:'ONLINE'}});if(!o)throw new HttpError(404,'Pending order not found.');
+  if(!isSupportedOrderAmount(o.totalPaise))throw new HttpError(409,'Payment amount outside supported range.');
   if(o.gatewayState==='READY'&&o.providerOrderId){res.json({keyId:gateway.keyId,orderId:o.providerOrderId,amount:o.totalPaise,currency:'INR'});return;}
-  const claim=await db.order.updateMany({where:{id,userId,transactionMode:'TEST',status:'PENDING_PAYMENT',paymentMethod:'ONLINE',gatewayState:'NEW'},data:{gatewayState:'CREATING'}});
+  const claim=await db.order.updateMany({where:{id,userId,transactionMode:'TEST',status:'PENDING_PAYMENT',paymentMethod:'ONLINE',gatewayState:'NEW',totalPaise:o.totalPaise},data:{gatewayState:'CREATING'}});
   if(!claim.count)throw new HttpError(409,'Payment setup already started. Check order status; support may need to reconcile it.');
   try{
    const provider=await gateway.createOrder(o.totalPaise,o.id);
    if(provider.amount!==o.totalPaise||provider.currency!=='INR')throw new Error('Provider order mismatch');
-   await db.order.update({where:{id,transactionMode:'TEST',status:'PENDING_PAYMENT',gatewayState:'CREATING'},data:{providerOrderId:provider.id,gatewayState:'READY'}});
+   await db.order.update({where:{id,transactionMode:'TEST',status:'PENDING_PAYMENT',gatewayState:'CREATING',totalPaise:o.totalPaise},data:{providerOrderId:provider.id,gatewayState:'READY'}});
    res.json({keyId:gateway.keyId,orderId:provider.id,amount:o.totalPaise,currency:'INR'});
   }catch{await db.order.updateMany({where:{id,transactionMode:'TEST',gatewayState:'CREATING'},data:{gatewayState:'REVIEW'}});throw new HttpError(502,'Payment setup requires reconciliation. Do not create a duplicate order.');}
  }));

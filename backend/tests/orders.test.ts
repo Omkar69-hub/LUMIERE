@@ -87,6 +87,62 @@ test('checkout reservation, idempotency, cancellation and captured payment',asyn
  assert.equal((await post('/api/orders/'+next.id+'/verify',payload).expect(200)).body.status,'PENDING_PAYMENT');
  payment={...payment,status:'captured',amount:1};await post('/api/orders/'+next.id+'/verify',payload).expect(409);
  payment={...payment,amount:200000};
+
+ const correctPayment={...payment};
+
+ for(const invalid of [
+  {...correctPayment,amount:199999},
+  {...correctPayment,amount:200001},
+  {...correctPayment,amount:0},
+  {...correctPayment,amount:-1},
+  {...correctPayment,amount:200000.5},
+  {...correctPayment,currency:'USD'},
+  {...correctPayment,currency:'inr'},
+  {...correctPayment,id:'pay_different'},
+  {...correctPayment,order_id:'order_different'}
+ ]){
+  payment=invalid;
+
+  await post('/api/orders/'+next.id+'/verify',payload).expect(409);
+
+  const unchanged=await db.order.findUniqueOrThrow({
+   where:{id:next.id}
+  });
+
+  assert.equal(unchanged.status,'PENDING_PAYMENT');
+  assert.equal(unchanged.paidAt,null);
+  assert.equal(unchanged.providerPaymentId,null);
+
+  assert.equal(await db.orderNotification.count({
+   where:{orderId:next.id,event:'CONFIRMED'}
+  }),0);
+ }
+
+ payment={...correctPayment,amount:199999};
+
+ const invalidRaw=JSON.stringify({
+  event:'payment.captured',
+  payload:{payment:{entity:{id:payment.id}}}
+ });
+
+ await request(app).post('/api/payments/webhook')
+  .set('Content-Type','application/json')
+  .set('x-razorpay-event-id',tag)
+  .set('x-razorpay-signature',sign(invalidRaw))
+  .send(invalidRaw)
+  .expect(409);
+
+ assert.equal(await db.paymentEvent.count({
+  where:{id:tag}
+ }),0);
+
+ assert.equal((await db.order.findUniqueOrThrow({
+  where:{id:next.id}
+ })).status,'PENDING_PAYMENT');
+
+ payment=correctPayment;
+
+ console.log('PAYMENT MANIPULATION CHECKS PASSED');
  const raw=JSON.stringify({event:'payment.captured',payload:{payment:{entity:{id:payment.id}}}});
  await request(app).post('/api/payments/webhook').set('Content-Type','application/json').set('x-razorpay-event-id',tag).set('x-razorpay-signature','0'.repeat(64)).send(raw).expect(400);
  for(let i=0;i<2;i++)await request(app).post('/api/payments/webhook').set('Content-Type','application/json').set('x-razorpay-event-id',tag).set('x-razorpay-signature',sign(raw)).send(raw).expect(200);
