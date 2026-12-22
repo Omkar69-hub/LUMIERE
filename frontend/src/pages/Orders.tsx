@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Link,useParams} from 'react-router-dom';
 import {api,ApiError,type User} from '../services/api';
@@ -21,19 +21,79 @@ export function OrderDetail(){
  const order=useQuery({queryKey:['order',uid,id],queryFn:()=>getOrder(id),enabled:!!uid&&!!id});
  const config=useQuery({queryKey:['orderConfig',uid],queryFn:getConfig,enabled:!!uid});
  async function refresh(){await Promise.all([client.invalidateQueries({queryKey:['order',uid,id]}),client.invalidateQueries({queryKey:['orders',uid]})]);}
- async function pay(){if(busy)return;setBusy(true);setError('');setMessage('');try{
-  await loadRazorpay();
-  const data=await api<PaymentSetup>('/orders/'+id+'/payment','POST',{});
-  if(!data.keyId.startsWith('rzp_test_')||!window.Razorpay)throw new Error('Test-only payment interface unavailable.');
-  const checkout=new window.Razorpay({key:data.keyId,amount:data.amount,currency:data.currency,order_id:data.orderId,name:'LUMIÈRE',description:'Test order — no live charge',handler:async result=>{
-   try{if(result.razorpay_order_id!==data.orderId)throw new Error('Payment reference mismatch.');
-    const v=await api<{status:string}>('/orders/'+id+'/verify','POST',{paymentId:result.razorpay_payment_id,signature:result.razorpay_signature});
-    setMessage(v.status==='PAID'?'Test payment confirmed by server.':'Payment awaiting capture. Refresh order status.');
-   }catch(e){setError(e instanceof Error?e.message:'Verification unavailable. Check order status.');}finally{await refresh();setBusy(false);}
-  },modal:{ondismiss:()=>{setMessage('Payment window closed. Check status before trying again.');setBusy(false);void refresh();}}});
-  checkout.on('payment.failed',()=>{setError('Payment attempt failed. Check order status before retrying.');});checkout.open();
- }catch(e){setError(e instanceof Error?e.message:'Payment setup failed.');setBusy(false);await refresh();}}
- async function cancel(){if(busy)return;setBusy(true);setError('');try{await api('/orders/'+id+'/cancel','POST',{});await refresh();setMessage('Order cancelled. Reserved stock released.');}catch(e){setError(e instanceof Error?e.message:'Cancellation failed.');}finally{setBusy(false);}}
+ const action=useRef(false);
+ function beginAction(){
+  if(busy||action.current)return false;
+  action.current=true;
+  setBusy(true);
+  setError('');
+  setMessage('');
+  return true;
+ }
+ function endAction(){
+  action.current=false;
+  setBusy(false);
+ }
+ async function refreshAndUnlock(){
+  try{await refresh();}
+  catch{setError('Unable to refresh order status. Check your orders before retrying.');}
+  finally{endAction();}
+ }
+ async function pay(){
+  if(!beginAction())return;
+  // Only one terminal callback may finish this particular payment window.
+  let finished=false;
+  try{
+   await loadRazorpay();
+   const data=await api<PaymentSetup>('/orders/'+id+'/payment','POST',{});
+   if(!data.keyId.startsWith('rzp_test_')||!window.Razorpay)throw new Error('Test-only payment interface unavailable.');
+   const checkout=new window.Razorpay({
+    key:data.keyId,amount:data.amount,currency:data.currency,order_id:data.orderId,
+    name:'LUMIÈRE',description:'Test order — no live charge',
+    handler:async result=>{
+     if(finished)return;
+     finished=true;
+     setError('');
+     try{
+      if(result.razorpay_order_id!==data.orderId)throw new Error('Payment reference mismatch.');
+      const v=await api<{status:string}>('/orders/'+id+'/verify','POST',{
+       paymentId:result.razorpay_payment_id,signature:result.razorpay_signature
+      });
+      setMessage(v.status==='PAID'?'Test payment confirmed by server.':'Payment awaiting capture. Refresh order status.');
+     }catch(e){
+      setError(e instanceof Error?e.message:'Verification unavailable. Check order status.');
+     }finally{
+      await refreshAndUnlock();
+     }
+    },
+    modal:{ondismiss:()=>{
+     if(finished)return;
+     finished=true;
+     setMessage('Payment window closed. Check status before trying again.');
+     void refreshAndUnlock();
+    }}
+   });
+   checkout.on('payment.failed',()=>{
+    if(!finished)setError('Payment attempt failed. Check order status before retrying.');
+   });
+   checkout.open();
+  }catch(e){
+   if(finished)return;
+   finished=true;
+   setError(e instanceof Error?e.message:'Payment setup failed.');
+   await refreshAndUnlock();
+  }
+ }
+ async function cancel(){
+  if(!beginAction())return;
+  try{
+   await api('/orders/'+id+'/cancel','POST',{});
+   await refresh();
+   setMessage('Order cancelled. Reserved stock released.');
+  }catch(e){
+   setError(e instanceof Error?e.message:'Cancellation failed.');
+  }finally{endAction();}
+ }
  const o=order.data;
  const [copyMessage,setCopyMessage]=useState('');
  async function copyTracking(){if(!o?.trackingNumber)return;try{await navigator.clipboard.writeText(o.trackingNumber);setCopyMessage('Tracking number copied.');}catch{setCopyMessage('Unable to copy automatically. Select the tracking number to copy it.');}}

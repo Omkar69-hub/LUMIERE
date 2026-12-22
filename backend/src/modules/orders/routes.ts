@@ -102,12 +102,54 @@ export function orderRoutes(gateway?:Gateway){
  router.post('/',wrap(async(req,res)=>{
   verified(res);
   const {addressId,requestKey,expectedTotalPaise,coupon,paymentMethod,whatsappNumber}=z.object({addressId:uuid,requestKey:uuid,expectedTotalPaise:z.number().int().min(1).max(2000000000),coupon:couponCode.optional(),paymentMethod:z.enum(['ONLINE','COD']).default('ONLINE'),whatsappNumber:z.string().regex(/^\+[1-9][0-9]{9,14}$/).optional()}).strict().parse(req.body),userId:string=res.locals.user.id;
-  if(whatsappNumber&&(!whatsappTestAvailable()||whatsappNumber!==process.env.WHATSAPP_TEST_RECIPIENT))throw new HttpError(400,'WhatsApp is available only for the configured test recipient.');
-  if(paymentMethod==='COD'?!codEnabled():!gateway)throw new HttpError(503,'Selected test payment method is not configured.');
+  // Bind the original checkout intent independently of later order edits.
+  const checkoutRequestSha256=createHash('sha256')
+   .update(JSON.stringify([
+    'lumiere-checkout-v1',
+    userId,
+    requestKey,
+    addressId,
+    expectedTotalPaise,
+    paymentMethod,
+    coupon??null,
+    whatsappNumber??null
+   ]))
+   .digest('hex');
   const o=await db.$transaction(async tx=>{
    const account=await tx.$queryRaw<{suspendedAt:Date|null}[]> `SELECT "suspendedAt" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
    if(!account[0]||account[0].suspendedAt)throw new HttpError(401,'Please sign in.');
-   const existing=await tx.order.findUnique({where:{userId_requestKey:{userId,requestKey}},include:orderInclude});if(existing){if(existing.transactionMode!=='TEST'||existing.paymentMethod!==paymentMethod||existing.totalPaise!==expectedTotalPaise)throw new HttpError(409,'Order request already used with different details.');return existing;}
+   const existing=await tx.order.findUnique({
+    where:{userId_requestKey:{userId,requestKey}},
+    include:orderInclude
+   });
+
+   if(existing){
+    if(existing.transactionMode!=='TEST'){
+     throw new HttpError(409,'Only test transactions are supported.');
+    }
+
+    if(!existing.checkoutRequestSha256){
+     throw new HttpError(409,'Historical checkout request cannot be verified. Check your existing order.');
+    }
+
+    if(
+     existing.checkoutRequestSha256!==checkoutRequestSha256||
+     existing.paymentMethod!==paymentMethod||
+     existing.totalPaise!==expectedTotalPaise
+    ){
+     throw new HttpError(409,'Order request already used with different details.');
+    }
+
+    return existing;
+   }
+
+   if(whatsappNumber&&(!whatsappTestAvailable()||whatsappNumber!==process.env.WHATSAPP_TEST_RECIPIENT)){
+    throw new HttpError(400,'WhatsApp is available only for the configured test recipient.');
+   }
+
+   if(paymentMethod==='COD'?!codEnabled():!gateway){
+    throw new HttpError(503,'Selected test payment method is not configured.');
+   }
    // A confirmed COD order awaits cash collection, not online checkout completion.
    // Keep the unresolved online-order guard and bound outstanding test COD reservations.
    const outstandingOnline=await tx.order.count({where:{userId,transactionMode:'TEST',status:'PENDING_PAYMENT',paymentMethod:'ONLINE'}});
@@ -133,7 +175,7 @@ export function orderRoutes(gateway?:Gateway){
    const delivery=shippingTestEnabled()?testShipping(address.postalCode,address.country,subtotal):{shippingPaise:0,estimate:null};
    const total=subtotal+delivery.shippingPaise-discount.discountPaise;if(total!==expectedTotalPaise||!isSupportedOrderAmount(total))throw new HttpError(409,'Price changed or total outside supported range.');
    const {recipient,line1,city,state,postalCode,country}=address;
-   const result=await tx.order.create({data:{userId,requestKey,transactionMode:'TEST',paymentMethod,whatsappNumber,addressSnapshot:{recipient,line1,city,state,postalCode,country,...(delivery.estimate?{shippingEstimate:delivery.estimate}:{})},subtotalPaise:subtotal,shippingPaise:delivery.shippingPaise,...discount,totalPaise:total,items:{create:items}},include:orderInclude});
+   const result=await tx.order.create({data:{userId,requestKey,checkoutRequestSha256,transactionMode:'TEST',paymentMethod,whatsappNumber,addressSnapshot:{recipient,line1,city,state,postalCode,country,...(delivery.estimate?{shippingEstimate:delivery.estimate}:{})},subtotalPaise:subtotal,shippingPaise:delivery.shippingPaise,...discount,totalPaise:total,items:{create:items}},include:orderInclude});
    for(const balance of balances)await recordStock(tx,balance,-balance.quantity,0,{kind:'ORDER_RESERVED',reason:'Order reserved available units',orderId:result.id});
    if(paymentMethod==='COD')await queueOrderNotice(tx,result.id,'CONFIRMED');
    for(const row of rows){const removed=await tx.cartItem.deleteMany({where:{id:row.id,userId,quantity:row.quantity,updatedAt:row.updatedAt}});if(!removed.count)throw new HttpError(409,'Bag changed. Try again.');}

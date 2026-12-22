@@ -183,6 +183,7 @@ model Order {
   id String @id @default(uuid())
   userId String
   requestKey String
+  checkoutRequestSha256 String?
   addressSnapshot Json
   subtotalPaise Int
   shippingPaise Int
