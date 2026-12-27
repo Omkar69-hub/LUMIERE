@@ -76,7 +76,7 @@ export async function confirmPayment(payment:GatewayPayment,event?:{id:string;bo
     return true;
    }
   }
-  if(latest.status!=='PAID'){await tx.order.update({where:{id:order.id},data:{status:'PAID',providerPaymentId:payment.id,paidAt:new Date()}});await queueOrderNotice(tx,order.id,'CONFIRMED');}
+  if(latest.status!=='PAID'){await tx.order.update({where:{id:order.id},data:{status:'PAID',gatewayState:'READY',providerPaymentId:payment.id,paidAt:new Date()}});await queueOrderNotice(tx,order.id,'CONFIRMED');}
   return true;
  });
 }
