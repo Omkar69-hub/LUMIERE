@@ -7,7 +7,16 @@ export function decodeSecret(input:string){
  for(const char of raw){value=(value<<5)|alphabet.indexOf(char);bits+=5;if(bits>=8){out.push((value>>>(bits-8))&255);bits-=8;}}
  return Buffer.from(out);
 }
-function key(){const v=process.env.ADMIN_MFA_ENCRYPTION_KEY;if(!v||! /^[a-f0-9]{64}$/i.test(v))throw new Error('Configure a 32-byte hexadecimal MFA encryption key.');return Buffer.from(v,'hex');}
+export function assertMfaKey(value: string | undefined): asserts value is string {
+  if (!value || !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new Error('Configure a 32-byte hexadecimal MFA encryption key.');
+  }
+}
+function key() {
+  const value = process.env.ADMIN_MFA_ENCRYPTION_KEY;
+  assertMfaKey(value);
+  return Buffer.from(value, 'hex');
+}
 export function encryptSecret(secret:Buffer){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key(),iv);const value=Buffer.concat([c.update(secret),c.final()]);return [iv,c.getAuthTag(),value].map(x=>x.toString('base64url')).join('.');}
 export function decryptSecret(value:string){const [iv,tag,data]=value.split('.').map(x=>Buffer.from(x,'base64url'));const d=createDecipheriv('aes-256-gcm',key(),iv);d.setAuthTag(tag);return Buffer.concat([d.update(data),d.final()]);}
 export function codeAt(secret:Buffer,counter:bigint){const buf=Buffer.alloc(8);buf.writeBigUInt64BE(counter);const h=createHmac('sha1',secret).update(buf).digest(),offset=h[h.length-1]&15;return String((h.readUInt32BE(offset)&0x7fffffff)%1000000).padStart(6,'0');}

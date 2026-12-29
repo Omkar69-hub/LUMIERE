@@ -19,6 +19,12 @@ Replace REPLACE_ME in DATABASE_URL with the generated local password (inspect it
 
 macOS/Linux: use `export POSTGRES_PASSWORD="$(node -e 'console.log(require("node:crypto").randomBytes(24).toString("hex"))')"`, `cp backend/.env.example backend/.env`, and your local text editor. If using existing PostgreSQL, create a dedicated database and user, adjust DATABASE_URL, and skip Compose. URL-encode special characters in passwords.
 
+### API startup checks
+
+Use `NODE_ENV=development` on your laptop. The browser test runner sets `test` for its API and disables external mail and payment credentials. The API stops on missing or unrecognized modes. For local staging use `production` with the HTTPS origin in `deploy/compose.local.yml`. Set optional flags to lowercase `true` or `false`, or leave them unset.
+
+Production requires HTTPS, disables simulated shipping and enforces admin MFA even if the optional development flag is false. Production and any environment with `ADMIN_MFA_REQUIRED=true` need the existing 64-character hexadecimal `ADMIN_MFA_ENCRYPTION_KEY`. Restore the original key from your secret store if startup fails. Replacing it can lock enrolled administrators out. The startup check validates the format only.
+
 ## 3. Install, generate and migrate
 From repository root:
 ```sh
