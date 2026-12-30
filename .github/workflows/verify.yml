@@ -56,6 +56,43 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+  isolated-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The mixed-mode fixture temporarily changes a constraint. Give it its own empty database.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lumiere_test
+          POSTGRES_PASSWORD: test-only-ci
+          POSTGRES_DB: lumiere_test
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U lumiere_test -d lumiere_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://lumiere_test:test-only-ci@127.0.0.1:55432/lumiere_test
+      TEST_DATABASE_URL: postgresql://lumiere_test:test-only-ci@127.0.0.1:55432/lumiere_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - name: Frontend unit tests
+        working-directory: frontend
+        run: node --import tsx --test tests/*.test.ts
+      - run: npm exec --workspace backend -- prisma generate
+      - run: npm run db:migrate
+      - name: Verify TEST and LIVE reporting and notification isolation
+        env:
+          LUMIERE_ISOLATION_FIXTURES: 'true'
+        working-directory: backend
+        run: node --import tsx --test tests/transaction-isolation.isolated.ts
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
