@@ -1,5 +1,7 @@
 import {HttpError} from '../../middleware/http.js';
-export const shippingTestEnabled=()=>process.env.NODE_ENV!=='production'&&process.env.SHIPPING_TEST_ENABLED==='true';
+export const shippingTestEnabled = (env: NodeJS.ProcessEnv = process.env) =>
+  (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') &&
+  env.SHIPPING_TEST_ENABLED === 'true';
 export const TEST_FREE_SHIPPING_PAISE=299900;
 export type ShippingEstimate={zone:'A'|'B';earliestDate:string;latestDate:string;testMode:true};
 export function testShipping(postalCode:string,country:string,subtotalPaise:number,now=new Date()){

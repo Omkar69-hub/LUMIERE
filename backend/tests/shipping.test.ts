@@ -10,4 +10,15 @@ test('mock shipping uses explicit zones, subtotal threshold and India-local cale
  assert.throws(()=>testShipping('000000','IN',10000,now));
  assert.throws(()=>testShipping('411001','US',10000,now));
 });
-test('production cannot enable mock shipping',()=>{const previous=process.env.NODE_ENV,flag=process.env.SHIPPING_TEST_ENABLED;try{process.env.NODE_ENV='production';process.env.SHIPPING_TEST_ENABLED='true';assert.equal(shippingTestEnabled(),false);}finally{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous;if(flag===undefined)delete process.env.SHIPPING_TEST_ENABLED;else process.env.SHIPPING_TEST_ENABLED=flag;}});
+
+test('mock shipping requires an explicit test or development environment and opt-in', () => {
+  for (const NODE_ENV of ['development', 'test']) {
+    assert.equal(shippingTestEnabled({NODE_ENV, SHIPPING_TEST_ENABLED: 'true'}), true);
+    for (const SHIPPING_TEST_ENABLED of [undefined, '', 'false', 'TRUE', '1']) {
+      assert.equal(shippingTestEnabled({NODE_ENV, SHIPPING_TEST_ENABLED}), false);
+    }
+  }
+  for (const NODE_ENV of [undefined, '', 'production', 'prodution', 'staging', 'Test', 'test ']) {
+    assert.equal(shippingTestEnabled({NODE_ENV, SHIPPING_TEST_ENABLED: 'true'}), false);
+  }
+});
