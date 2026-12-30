@@ -3,6 +3,7 @@ if(!process.env.TEST_DATABASE_URL||process.env.DATABASE_URL!==process.env.TEST_D
 // Keep browser fixtures independent of local mail credentials and provider accounts.
 const backendEnv = {
   NODE_ENV: 'test',
+  COD_TEST_ENABLED: 'false', SHIPPING_TEST_ENABLED: 'false',
   AUTH_EMAIL_PRODUCTION_ENABLED: 'false',
   ORDER_EMAIL_TEST_ENABLED: 'false',
   ORDER_WHATSAPP_TEST_ENABLED: 'false',

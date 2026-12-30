@@ -43,7 +43,43 @@ test('administrator publishes a product; customer saves, shops and contacts supp
   await b.goto(origin+'/products/'+tag);await expect(b.getByRole('heading',{name})).toBeVisible();await b.getByRole('radio',{name:'M / Ivory'}).check();await b.getByRole('button',{name:'Add / update bag'}).click();await expect(b.getByText('Shopping bag updated.')).toBeVisible();await b.getByRole('button',{name:'Save to wishlist'}).click();await expect(b.getByText('Piece saved.')).toBeVisible();
   await b.goto(origin+'/cart');await expect(b.getByRole('link',{name,exact:true})).toBeVisible();await b.getByLabel('Quantity').selectOption('2');await expect(b.getByText('₹3,000',{exact:true}).first()).toBeVisible();
   await b.goto(origin+'/wishlist');await expect(b.getByRole('link',{name,exact:true})).toBeVisible();
-  await b.goto(origin+'/checkout');await expect(b.getByText('Online test payments are not configured. No online charge can be made.')).toBeVisible();await expect(b.getByRole('button',{name:'Reserve items and continue to test payment'})).toBeDisabled();
+  // Reach a valid quote before checking that payment configuration blocks checkout.
+  await b.goto(origin+'/account?section=addresses');
+  await b.getByLabel('Recipient',{exact:true}).fill('Checkout buyer');
+  await b.getByLabel('Street address',{exact:true}).fill('Synthetic street');
+  await b.getByLabel('City',{exact:true}).fill('Pune');
+  await b.getByLabel('State',{exact:true}).fill('Maharashtra');
+  await b.getByLabel('PIN code',{exact:true}).fill('411001');
+  await b.getByRole('button',{name:'Save address'}).click();
+  await expect(b.getByText('Address saved.',{exact:true})).toBeVisible();
+  await b.goto(origin+'/checkout');
+  const quoted=b.waitForResponse(r=>r.url()===origin+'/api/orders/quote'&&r.request().method()==='POST');
+  await b.getByRole('radio',{name:/Checkout buyer/}).check();
+  const response=await quoted;
+  expect(response.status()).toBe(200);
+  const quote=await response.json();
+  expect(quote).toMatchObject({addressId:expect.any(String),subtotalPaise:300000,shippingPaise:0,totalPaise:300000});
+  await expect(b.getByRole('heading',{name:'Total: ₹3,000',exact:true})).toBeVisible();
+  await expect(b.getByText('Online test payments are not configured. No online charge can be made.')).toBeVisible();
+  await expect(b.getByRole('radio',{name:'Cash on Delivery (test only)'})).toBeDisabled();
+  await expect(b.getByRole('radio',{name:'Online payment (Razorpay test)'})).toBeDisabled();
+  await expect(b.getByRole('button',{name:'Reserve items and continue to test payment'})).toBeDisabled();
+
+  // The API must enforce the same rule and leave the customer's bag and orders intact.
+  for(const paymentMethod of ['COD','ONLINE']){
+   const blocked=await b.request.post(origin+'/api/orders',{
+    headers:{Origin:origin},
+    data:{paymentMethod,requestKey:randomUUID(),addressId:quote.addressId,expectedTotalPaise:quote.totalPaise}
+   });
+   expect(blocked.status()).toBe(503);
+   expect((await blocked.json()).error).toBe('Selected test payment method is not configured.');
+  }
+  const cart=await b.request.get(origin+'/api/cart');
+  expect(cart.status()).toBe(200);
+  expect(await cart.json()).toMatchObject({subtotalPaise:300000,items:[{quantity:2,maxQuantity:3,available:true}]});
+  const history=await b.request.get(origin+'/api/orders');
+  expect(history.status()).toBe(200);
+  expect(await history.json()).toMatchObject({items:[]});
   await b.goto(origin+'/support');await b.getByLabel('Subject').fill('QA request '+tag);await b.getByLabel('Message').fill('Synthetic browser support request.');await b.getByRole('button',{name:'Send request'}).click();await expect(b.getByText('Your support request is recorded.',{exact:false})).toBeVisible();
   if(isMobile)await page.getByRole('button',{name:'Sections',exact:true}).click();
   await page.getByRole('navigation',{name:'Admin sections'}).getByRole('button',{name:'Support',exact:true}).click();
