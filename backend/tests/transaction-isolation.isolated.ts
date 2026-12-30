@@ -167,6 +167,29 @@ test('TEST reporting and notifications exclude synthetic LIVE orders',async()=>{
   assert.deepEqual(await shipments(),original);
   const customer=request.agent(createApp(origin));
   await customer.post('/api/auth/login').set('Origin',origin).send({email:buyer.email,password}).expect(200);
+  const orderId=livePaid.id;
+  const returns='/api/admin/commerce/returns';
+  const list=async()=> (await agent.get(returns).expect(200)).body;
+  const initial=await list();
+  await customer.post('/api/returns/'+orderId).set('Origin',origin).send({reason:'Test return'}).expect(409);
+  const ret=await db.returnRequest.create({data:{orderId,reason:'Synthetic return'}});
+  const path=returns+'/'+ret.id;
+  await agent.patch(path).set('Origin',origin).send({status:'APPROVED',reviewNote:'Test'}).expect(404);
+  await db.returnRequest.update({where:{id:ret.id},data:{status:'RECEIVED'}});
+  const item=await db.orderItem.findFirstOrThrow({where:{orderId}});
+  const stock=async()=> (await db.productVariant.findUniqueOrThrow({where:{id:item.variantId}})).stock;
+  const units=await stock();
+  await agent.post(path+'/inspection').set('Origin',origin)
+   .send({orderItemId:item.id,quantity:1,condition:'SELLABLE',reason:'Test inspection'}).expect(409);
+  assert.equal(await stock(),units);
+  assert.equal(await db.stockMovement.count({where:{orderId}}),0);
+  await agent.get(path+'/inspection').expect(409);
+  await agent.get(path+'/history').expect(404);
+  assert.deepEqual(await list(),initial);
+  await customer.get('/api/returns/'+orderId).expect(404);
+  assert.equal((await customer.get('/api/users/me/overview').expect(200)).body.returns,0);
+  assert.deepEqual((await customer.get('/api/users/me/returns').expect(200)).body.items,[]);
+
   for(const {id} of [livePaid,livePending]){
    await agent.get('/api/admin/shipments/'+id+'/history').expect(404);
    await customer.get('/api/orders/'+id+'/documents/summary').expect(404);
@@ -239,6 +262,8 @@ test('TEST reporting and notifications exclude synthetic LIVE orders',async()=>{
 
  }finally{
   try{
+   await db.returnRequest.deleteMany({where:{order:{user:{email:emails[1]}}}});
+   await db.adminEvent.deleteMany({where:{actor:{email:emails[0]}}});
    await db.orderNotification.deleteMany({
     where:{order:{user:{email:emails[1]}}}
    });

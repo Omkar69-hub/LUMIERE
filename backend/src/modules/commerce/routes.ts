@@ -28,24 +28,25 @@ function pickupToday(){
  const parts=pickupCalendar.formatToParts(new Date());
  return ['year','month','day'].map(type=>parts.find(part=>part.type===type)?.value).join('-');
 }
+const testReturn={order:{transactionMode:'TEST'}} as const;
 async function lockReturn(tx:Prisma.TransactionClient,id:string){
  await tx.$queryRaw`SELECT "id" FROM "ReturnRequest" WHERE "id" = ${id} FOR UPDATE`;
- const r=await tx.returnRequest.findUnique({where:{id}});if(!r)throw new HttpError(404,'Return not found.');return r;
+ const r=await tx.returnRequest.findUnique({where:{id,...testReturn}});if(!r)throw new HttpError(404,'Return not found.');return r;
 }
 adminCommerce.get('/returns',wrap(async(req,res)=>{
  const v=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),status:z.enum(['REQUESTED','APPROVED','REJECTED','RECEIVED']).optional(),pickup:z.enum(['NONE','SCHEDULED','PICKED_UP']).optional(),reasonCategory:z.enum(categories).optional(),q:z.string().trim().max(100).optional()}).strict().parse(req.query);
  const q=v.q?.replace(/^#/,'');
- const where:Prisma.ReturnRequestWhereInput={status:v.status,pickupStatus:v.pickup,reasonCategory:v.reasonCategory,...(q?{OR:[{orderId:{startsWith:q,mode:'insensitive'}},{order:{user:{name:{contains:q,mode:'insensitive'}}}},{order:{user:{email:{contains:q,mode:'insensitive'}}}},{order:{items:{some:{OR:[{sku:{contains:q,mode:'insensitive'}},{name:{contains:q,mode:'insensitive'}}]}}}}]}:{})};
+ const where:Prisma.ReturnRequestWhereInput={...testReturn,status:v.status,pickupStatus:v.pickup,reasonCategory:v.reasonCategory,...(q?{OR:[{orderId:{startsWith:q,mode:'insensitive'}},{order:{user:{name:{contains:q,mode:'insensitive'}}}},{order:{user:{email:{contains:q,mode:'insensitive'}}}},{order:{items:{some:{OR:[{sku:{contains:q,mode:'insensitive'}},{name:{contains:q,mode:'insensitive'}}]}}}}]}:{})};
  const [rows,requested,approved,scheduled,pickedUp,received,rejected,reasonCounts,products]=await db.$transaction([
   db.returnRequest.findMany({where,include:{order:{select:{id:true,totalPaise:true,paymentMethod:true,user:{select:{name:true,email:true}},refund:{select:{status:true,amountPaise:true}}}}},orderBy:[{createdAt:'desc'},{id:'asc'}],skip:(v.page-1)*25,take:26}),
-  db.returnRequest.count({where:{status:'REQUESTED'}}),db.returnRequest.count({where:{status:'APPROVED',pickupStatus:'NONE'}}),db.returnRequest.count({where:{status:'APPROVED',pickupStatus:'SCHEDULED'}}),db.returnRequest.count({where:{status:'APPROVED',pickupStatus:'PICKED_UP'}}),db.returnRequest.count({where:{status:'RECEIVED'}}),db.returnRequest.count({where:{status:'REJECTED'}}),
-  db.$queryRaw<{category:string;count:number}[]>`SELECT "reasonCategory" AS category,COUNT(*)::int AS count FROM "ReturnRequest" GROUP BY "reasonCategory" ORDER BY count DESC,category`,
-  db.$queryRaw<{name:string;requests:number;orderedUnits:number}[]>`SELECT i."name",COUNT(DISTINCT r."id")::int AS requests,SUM(i."quantity")::int AS "orderedUnits" FROM "ReturnRequest" r JOIN "OrderItem" i ON i."orderId"=r."orderId" GROUP BY i."name" ORDER BY requests DESC,i."name" LIMIT 10`
+  db.returnRequest.count({where:{...testReturn,status:'REQUESTED'}}),db.returnRequest.count({where:{...testReturn,status:'APPROVED',pickupStatus:'NONE'}}),db.returnRequest.count({where:{...testReturn,status:'APPROVED',pickupStatus:'SCHEDULED'}}),db.returnRequest.count({where:{...testReturn,status:'APPROVED',pickupStatus:'PICKED_UP'}}),db.returnRequest.count({where:{...testReturn,status:'RECEIVED'}}),db.returnRequest.count({where:{...testReturn,status:'REJECTED'}}),
+  db.$queryRaw<{category:string;count:number}[]>`SELECT "reasonCategory" AS category,COUNT(*)::int AS count FROM "ReturnRequest" r JOIN "Order" o ON o."id"=r."orderId" AND o."transactionMode"='TEST' GROUP BY "reasonCategory" ORDER BY count DESC,category`,
+  db.$queryRaw<{name:string;requests:number;orderedUnits:number}[]>`SELECT i."name",COUNT(DISTINCT r."id")::int AS requests,SUM(i."quantity")::int AS "orderedUnits" FROM "ReturnRequest" r JOIN "Order" o ON o."id"=r."orderId" AND o."transactionMode"='TEST' JOIN "OrderItem" i ON i."orderId"=r."orderId" GROUP BY i."name" ORDER BY requests DESC,i."name" LIMIT 10`
  ],{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  res.json({items:rows.slice(0,25),hasMore:rows.length>25,counts:{requested,approved,scheduled,pickedUp,received,rejected},reasonCounts,products,pickupEnabled:pickupEnabled()});
 }));
 adminCommerce.get('/returns/:id/history',wrap(async(req,res)=>{
- const id=uuid.parse(req.params.id),r=await db.returnRequest.findUnique({where:{id}});if(!r)throw new HttpError(404,'Return not found.');
+ const id=uuid.parse(req.params.id),r=await db.returnRequest.findUnique({where:{id,...testReturn}});if(!r)throw new HttpError(404,'Return not found.');
  const rows=await db.adminEvent.findMany({where:{OR:[{targetId:id,action:{startsWith:'RETURN_'}},{targetId:r.orderId,action:{startsWith:'REFUND_'}}]},include:{actor:{select:{name:true}}},orderBy:[{createdAt:'desc'},{id:'desc'}],take:100});
  res.json({requestedAt:r.createdAt,events:rows.map(x=>({id:x.id,action:x.action,createdAt:x.createdAt,actor:x.actor.name}))});
 }));
@@ -85,7 +86,7 @@ adminCommerce.post('/returns/:id/pickup',wrap(async(req,res)=>{
  });res.json({message:'Simulated pickup updated. No courier contacted.'});
 }));
 adminCommerce.get('/returns/:id/inspection',wrap(async(req,res)=>{
- const id=uuid.parse(req.params.id),r=await db.returnRequest.findUnique({where:{id},include:{order:{include:{items:true}}}});
+ const id=uuid.parse(req.params.id),r=await db.returnRequest.findUnique({where:{id,...testReturn},include:{order:{include:{items:true}}}});
  if(!r||r.status!=='RECEIVED')throw new HttpError(409,'Return must be received before inspection.');
  const moves=await db.stockMovement.findMany({
   where:{orderItemId:{in:r.order.items.map(i=>i.id)},kind:{in:['RETURN_SELLABLE','RETURN_DAMAGED']}},
@@ -112,7 +113,7 @@ adminCommerce.post('/returns/:id/inspection',wrap(async(req,res)=>{
  const id=uuid.parse(req.params.id),v=z.object({orderItemId:uuid,quantity:z.number().int().min(1).max(1000000),condition:z.enum(['SELLABLE','DAMAGED']),reason:z.string().trim().min(3).max(500)}).strict().parse(req.body);
  await db.$transaction(async tx=>{
   await tx.$queryRaw`SELECT "id" FROM "ReturnRequest" WHERE "id" = ${id} FOR UPDATE`;
-  const r=await tx.returnRequest.findUnique({where:{id},include:{order:{include:{items:true}}}});
+  const r=await tx.returnRequest.findUnique({where:{id,...testReturn},include:{order:{include:{items:true}}}});
   if(!r||r.status!=='RECEIVED')throw new HttpError(409,'Return must be received before inspection.');
   const item=r.order.items.find(i=>i.id===v.orderItemId);if(!item)throw new HttpError(404,'Order item not found.');
   const previous=await tx.stockMovement.aggregate({where:{orderItemId:item.id,kind:{in:['RETURN_SELLABLE','RETURN_DAMAGED']}},_sum:{availableDelta:true,damagedDelta:true}});
@@ -131,7 +132,7 @@ adminCommerce.post('/returns/:id/inspection',wrap(async(req,res)=>{
 export const customerReturns=Router();customerReturns.use(requireUser,requireCustomer);
 customerReturns.get('/:orderId',wrap(async(req,res)=>{
  const orderId=uuid.parse(req.params.orderId);
- const order=await db.order.findFirst({where:{id:orderId,userId:res.locals.user.id},select:{id:true,returnRequest:true,refund:{select:{status:true,amountPaise:true}}}});if(!order)throw new HttpError(404,'Order not found.');
+ const order=await db.order.findFirst({where:{transactionMode:'TEST',id:orderId,userId:res.locals.user.id},select:{id:true,returnRequest:true,refund:{select:{status:true,amountPaise:true}}}});if(!order)throw new HttpError(404,'Order not found.');
  const ret=order.returnRequest;
  const history=ret?await db.adminEvent.findMany({
   where:{OR:[{targetId:ret.id,action:{in:publicActions}},{targetId:orderId,action:{in:refundNoticeEvents}}]},
@@ -144,7 +145,7 @@ customerReturns.get('/:orderId',wrap(async(req,res)=>{
 customerReturns.post('/:orderId',wrap(async(req,res)=>{
  const orderId=uuid.parse(req.params.orderId),{reason,reasonCategory}=z.object({reason:z.string().trim().min(5).max(500),reasonCategory:z.enum(categories).default('OTHER')}).strict().parse(req.body);
  const result=await db.$transaction(async tx=>{
-  const order=await tx.order.findFirst({where:{id:orderId,userId:res.locals.user.id,status:'PAID',fulfillment:'DELIVERED'},select:{id:true}});if(!order)throw new HttpError(409,'Only delivered, paid orders can request a return.');
+  const order=await tx.order.findFirst({where:{transactionMode:'TEST',id:orderId,userId:res.locals.user.id,status:'PAID',fulfillment:'DELIVERED'},select:{id:true}});if(!order)throw new HttpError(409,'Only delivered, paid orders can request a return.');
   const ret=await tx.returnRequest.create({data:{orderId,reason,reasonCategory}});await queueReturnNotice(tx,orderId,'RETURN_REQUESTED');return ret;
  });res.status(201).json(result);
 }));
