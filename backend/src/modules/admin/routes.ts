@@ -125,7 +125,7 @@ export function adminRoutes(gateway?:Gateway){
   const stages=['UNFULFILLED','PACKING','SHIPPED','OUT_FOR_DELIVERY','DELIVERED'] as const;
   const {page,q,stage,carrier,from,to}=pageSchema.extend({stage:z.enum(stages).optional(),carrier:z.string().trim().max(100).optional(),from:z.iso.date().optional(),to:z.iso.date().optional()}).parse(req.query);
   if(from&&to&&from>to)throw new HttpError(400,'Start date must be before or equal to end date.');
-  const eligible:Prisma.OrderWhereInput={OR:[{status:'PAID'},{status:'PENDING_PAYMENT',paymentMethod:'COD',fulfillment:{not:'DELIVERED'}}]};
+  const eligible:Prisma.OrderWhereInput={transactionMode:'TEST',OR:[{status:'PAID'},{status:'PENDING_PAYMENT',paymentMethod:'COD',fulfillment:{not:'DELIVERED'}}]};
   const where:Prisma.OrderWhereInput={AND:[eligible,...(stage?[{fulfillment:stage}]:[]),...(carrier?[{carrier:{contains:carrier,mode:'insensitive' as const}}]:[]),...(q?[{OR:[{id:{contains:q,mode:'insensitive' as const}},{trackingNumber:{contains:q,mode:'insensitive' as const}},{user:{name:{contains:q,mode:'insensitive' as const}}}]}]:[]),...(from||to?[{createdAt:{...(from?{gte:new Date(from+'T00:00:00+05:30')}:{}),...(to?{lt:new Date(new Date(to+'T00:00:00+05:30').getTime()+86400000)}:{})}}]:[])]};
   const [rows,awaiting,packing,shipped,outForDelivery,delivered]=await db.$transaction([
    db.order.findMany({where,orderBy:[{createdAt:'desc'},{id:'asc'}],skip:(page-1)*25,take:26,select:{id:true,createdAt:true,fulfillment:true,status:true,paymentMethod:true,carrier:true,trackingNumber:true,totalPaise:true,user:{select:{name:true}},items:{select:{quantity:true}}}}),
@@ -139,7 +139,7 @@ export function adminRoutes(gateway?:Gateway){
  }));
  router.get('/shipments/:id/history',wrap(async(req,res)=>{
   const id=uuid.parse(req.params.id);
-  const order=await db.order.findUnique({where:{id},select:{id:true,status:true,paymentMethod:true,fulfillment:true}});
+  const order=await db.order.findUnique({where:{transactionMode:'TEST',id},select:{id:true,status:true,paymentMethod:true,fulfillment:true}});
   if(!order||!(order.status==='PAID'||(order.status==='PENDING_PAYMENT'&&order.paymentMethod==='COD'&&order.fulfillment!=='DELIVERED')))throw new HttpError(404,'Shipment not found.');
   const events=await db.adminEvent.findMany({where:{targetId:id,OR:[{action:{startsWith:'FULFILLMENT_'}},{action:'COD_TEST_CASH_COLLECTED'}]},orderBy:[{createdAt:'asc'},{id:'asc'}],take:50,select:{id:true,action:true,createdAt:true,actor:{select:{name:true}}}});
   res.json({events});
@@ -147,7 +147,7 @@ export function adminRoutes(gateway?:Gateway){
  router.post('/shipments/documents',wrap(async(req,res)=>{
   if(process.env.NODE_ENV==='production')throw new HttpError(404,'Test documents are unavailable.');
   const {ids,kind}=z.object({ids:z.array(uuid).min(1).max(10).refine(v=>new Set(v).size===v.length,'Duplicate orders are not allowed.'),kind:z.enum(['shipping-label','packing-slip'])}).strict().parse(req.body);
-  const orders=await db.order.findMany({where:{id:{in:ids}},include:{items:{orderBy:{id:'asc'}},refund:{select:{status:true,amountPaise:true}}}});
+  const orders=await db.order.findMany({where:{transactionMode:'TEST',id:{in:ids}},include:{items:{orderBy:{id:'asc'}},refund:{select:{status:true,amountPaise:true}}}});
   if(orders.length!==ids.length)throw new HttpError(404,'A selected order no longer exists.');
   const files:{name:string;data:Buffer}[]=[];let total=0;
   for(const id of ids){
@@ -164,7 +164,7 @@ export function adminRoutes(gateway?:Gateway){
   const where:Prisma.OrderWhereInput={...(status?{status}:{}),...(fulfillment?{fulfillment}:{}),...(method?{paymentMethod:method}:{}),...(q?{OR:[{id:{contains:q,mode:'insensitive'}},{user:{email:{contains:q,mode:'insensitive'}}},{user:{name:{contains:q,mode:'insensitive'}}}]}:{})};
   const rows=await db.order.findMany({where,include:orderInclude,orderBy:[{createdAt:'desc'},{id:'asc'}],skip:(page-1)*25,take:26});res.json({items:rows.slice(0,25),hasMore:rows.length>25});
  }));
- router.get('/orders/:id/documents/:kind',wrap(async(req,res)=>{const kind=z.enum(['summary','shipping-label','packing-slip']).parse(req.params.kind);const o=await db.order.findUnique({where:{id:uuid.parse(req.params.id)},include:{items:{orderBy:{id:'asc'}},refund:{select:{status:true,amountPaise:true}}}});if(!o)throw new HttpError(404,'Order not found.');await sendOrderDocument(res,o,kind);}));
+ router.get('/orders/:id/documents/:kind',wrap(async(req,res)=>{const kind=z.enum(['summary','shipping-label','packing-slip']).parse(req.params.kind);const o=await db.order.findUnique({where:{transactionMode:'TEST',id:uuid.parse(req.params.id)},include:{items:{orderBy:{id:'asc'}},refund:{select:{status:true,amountPaise:true}}}});if(!o)throw new HttpError(404,'Order not found.');await sendOrderDocument(res,o,kind);}));
  router.get('/orders/:id',wrap(async(req,res)=>{const order=await db.order.findUnique({where:{id:uuid.parse(req.params.id)},include:{...orderInclude,refund:{select:{status:true,amountPaise:true}},notifications:{orderBy:{createdAt:'asc'}}}});if(!order)throw new HttpError(404,'Order not found.');res.json(order);}));
  router.patch('/orders/:id/fulfillment',wrap(async(req,res)=>{
   const id=uuid.parse(req.params.id),v=z.object({status:z.enum(['PACKING','SHIPPED','OUT_FOR_DELIVERY','DELIVERED']),carrier:text.optional(),trackingNumber:text.optional(),cashCollected:z.literal(true).optional()}).strict().parse(req.body);

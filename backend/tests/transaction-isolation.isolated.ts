@@ -135,6 +135,10 @@ test('TEST reporting and notifications exclude synthetic LIVE orders',async()=>{
   );
 
   const testOnly=await overview();
+  const shipments=async()=> (await agent.get('/api/admin/shipments').expect(200)).body;
+  const original=await shipments();
+  assert.equal(original.items.length,1);
+  assert.equal(original.items[0].id,testOrder.id);
 
   assert.equal(testOnly.transactionMode,'TEST');
   assert.equal(testOnly.orders,before.orders+1);
@@ -160,6 +164,18 @@ test('TEST reporting and notifications exclude synthetic LIVE orders',async()=>{
   const mixed=await overview();
 
   assert.deepEqual(mixed,testOnly);
+  assert.deepEqual(await shipments(),original);
+  const customer=request.agent(createApp(origin));
+  await customer.post('/api/auth/login').set('Origin',origin).send({email:buyer.email,password}).expect(200);
+  for(const {id} of [livePaid,livePending]){
+   await agent.get('/api/admin/shipments/'+id+'/history').expect(404);
+   await customer.get('/api/orders/'+id+'/documents/summary').expect(404);
+   for(const kind of ['summary','shipping-label','packing-slip']){
+    await agent.get('/api/admin/orders/'+id+'/documents/'+kind).expect(404);
+   }
+  }
+  await agent.post('/api/admin/shipments/documents').set('Origin',origin)
+   .send({ids:[testOrder.id,livePending.id],kind:'packing-slip'}).expect(404);
 
   for(const order of [livePaid,livePending]){
    await assert.rejects(
